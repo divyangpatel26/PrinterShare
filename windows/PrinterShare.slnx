@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PrinterShare.Agent.Core/PrinterShare.Agent.Core.csproj" />
+    <Project Path="src/PrinterShare.Agent.DevHost/PrinterShare.Agent.DevHost.csproj" />
+    <Project Path="src/PrinterShare.Agent.Windows/PrinterShare.Agent.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PrinterShare.Agent.Tests/PrinterShare.Agent.Tests.csproj" />
+  </Folder>
+</Solution>

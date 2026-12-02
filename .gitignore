@@ -1,0 +1,16 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+artifacts/
+# Swift / Xcode
+mac/.build/
+mac/.swiftpm/
+mac/dist/
+DerivedData/
+*.xcuserstate
+# misc
+.DS_Store
+*.pfx

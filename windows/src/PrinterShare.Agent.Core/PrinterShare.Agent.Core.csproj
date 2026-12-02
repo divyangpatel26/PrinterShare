@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platform-neutral agent logic: HTTPS API, pairing, job state, PDF validation/rendering, layout.
+       Windows-specific printing lives in PrinterShare.Agent.Windows behind IPrintBackend. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrinterShare.Agent</RootNamespace>
+    <!-- PDFtoImage is supported on Windows/macOS/Linux, which are the only places this library runs. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- PDFtoImage (MIT) wraps PDFium (BSD-3-Clause, via bblanchon.PDFium) and SkiaSharp (MIT). -->
+    <PackageReference Include="PDFtoImage" Version="5.4.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrinterShare.Agent.Tests" />
+  </ItemGroup>
+</Project>

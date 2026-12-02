@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Cross-platform console host that runs the real agent API with a mock printer
+       (renders each spooled page to PNG). Used for end-to-end tests from the Mac without a printer. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrinterShare.Agent.DevHost</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PrinterShare.Agent.Core\PrinterShare.Agent.Core.csproj" />
+  </ItemGroup>
+</Project>
