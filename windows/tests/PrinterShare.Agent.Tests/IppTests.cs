@@ -518,6 +518,14 @@ public class AnyDeviceTests
         var resp = await IppMessage.ReadAsync(await (await c.PostAsync("ipp/print", content)).Content.ReadAsStreamAsync(), CancellationToken.None);
         Assert.Equal(IppStatus.Ok, resp.Code);
         var job = a.Host.Jobs.AllJobs.Single();
+
+        // An empty queue ("ipp://PC/") reaches the same default printer.
+        var probe = new IppMessage { Code = IppOp.GetPrinterAttributes, RequestId = 11 };
+        probe.AddGroup(IppTag.OperationGroup);
+        var pc = new ByteArrayContent(probe.Encode());
+        pc.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/ipp");
+        var root = await IppMessage.ReadAsync(await (await c.PostAsync("/", pc)).Content.ReadAsStreamAsync(), CancellationToken.None);
+        Assert.Equal(IppStatus.Ok, root.Code);
         Assert.Equal(MockPrintBackend.Laser, job.QueueName); // the Windows default printer among the shared ones
         Assert.Equal(6, job.Pages.Count);
         Assert.Equal("From Android", job.Options.FileName);
@@ -532,5 +540,85 @@ public class AnyDeviceTests
         Assert.Equal(MockPrintBackend.Laser, p.Get("printer-info")!.First!.AsString);
         Assert.Contains("ipp-everywhere", p.Get("ipp-features-supported")!.Values.Select(v => v.AsString));
         Assert.NotNull(p.Get("pwg-raster-document-resolution-supported"));
+    }
+}
+
+/// <summary>The agent window: loopback only, per-launch key, no DNS rebinding.</summary>
+public class AgentWindowTests
+{
+    [Fact]
+    public async Task Window_requires_key_and_loopback_host_and_can_change_sharing()
+    {
+        await using var a = await TestAgent.StartAsync(shareAll: false);
+        a.Host.Settings.Update(s => s.AdminPort = 0);
+        await a.Host.StartAdminAsync(new PrinterShare.Agent.Admin.NoDesktopIntegration());
+        var url = new Uri(a.Host.AdminUrl!);
+        var key = url.Fragment.Replace("#t=", "");
+        using var c = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{url.Port}/") };
+
+        var page = await c.GetStringAsync("/");
+        Assert.Contains("PrinterShare", page);
+        Assert.DoesNotContain(key, page); // the key is never baked into the page
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await c.GetAsync("api/state")).StatusCode);
+        var wrong = new HttpRequestMessage(HttpMethod.Get, "api/state");
+        wrong.Headers.Add(PrinterShare.Agent.Admin.AdminServer.TokenHeader, "nope");
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await c.SendAsync(wrong)).StatusCode);
+        var rebinding = new HttpRequestMessage(HttpMethod.Get, "api/state");
+        rebinding.Headers.Add(PrinterShare.Agent.Admin.AdminServer.TokenHeader, key);
+        rebinding.Headers.Host = "attacker.example";
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await c.SendAsync(rebinding)).StatusCode);
+
+        c.DefaultRequestHeaders.Add(PrinterShare.Agent.Admin.AdminServer.TokenHeader, key);
+        var state = System.Text.Json.JsonDocument.Parse(await c.GetStringAsync("api/state")).RootElement;
+        Assert.Equal("running", state.GetProperty("agent").GetProperty("state").GetString());
+        Assert.All(state.GetProperty("printers").EnumerateArray(), p => Assert.False(p.GetProperty("shared").GetBoolean()));
+
+        var share = await c.PostAsync("api/printers/share", new StringContent(
+            $$"""{"queue":"{{MockPrintBackend.Laser}}","shared":true}""", System.Text.Encoding.UTF8, "application/json"));
+        share.EnsureSuccessStatusCode();
+        Assert.Contains(MockPrintBackend.Laser, a.Host.Settings.Current.SharedPrinters);
+
+        var pairing = await c.PostAsync("api/pairing/start", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+        pairing.EnsureSuccessStatusCode();
+        Assert.NotNull(a.Host.Pairing.Active);
+
+        // The network-facing ports don't serve the window.
+        var plain = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{a.Host.Settings.Current.AirPrintPort}/") };
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await plain.GetAsync("api/state")).StatusCode);
+    }
+}
+
+public class ClearTests
+{
+    [Fact]
+    public async Task Clear_activity_keeps_unfinished_jobs()
+    {
+        await using var a = await TestAgent.StartAsync();
+        await a.PairAsync();
+        using var c = a.Client();
+        var done = Guid.NewGuid().ToString();
+        await c.SendAsync(TestAgent.JobRequest(done, TestPdf.Create(TestPdf.LetterPortrait), new PrintOptions { PrinterId = a.PrinterId(MockPrintBackend.Laser) }));
+        await a.WaitForAsync(c, done, j => j.IsFinal);
+        var waiting = Guid.NewGuid().ToString();
+        await c.SendAsync(TestAgent.JobRequest(waiting, TestPdf.Create(TestPdf.LetterPortrait), new PrintOptions { PrinterId = a.PrinterId(MockPrintBackend.Offline) }));
+        await a.WaitForAsync(c, waiting, j => j.State == JobState.SentToWindows);
+
+        Assert.Equal(1, a.Host.Jobs.ClearFinished());
+        Assert.Equal([waiting], a.Host.Jobs.AllJobs.Select(j => j.JobId));
+        Assert.Equal(0, a.Host.Jobs.ClearFinished());
+    }
+
+    [Fact]
+    public async Task Clear_log_removes_files_and_lines()
+    {
+        await using var a = await TestAgent.StartAsync();
+        PrinterShare.Agent.Util.AgentLog.Info("something to clear");
+        PrinterShare.Agent.Util.AgentLog.Clear();
+        // Other tests may log at the same time, so check content rather than an exact line count.
+        Assert.Contains(PrinterShare.Agent.Util.AgentLog.RecentLines, l => l.EndsWith("Log cleared"));
+        Assert.DoesNotContain(PrinterShare.Agent.Util.AgentLog.RecentLines, l => l.Contains("something to clear"));
+        var text = string.Concat(Directory.GetFiles(a.Host.Paths.Logs).Select(File.ReadAllText));
+        Assert.DoesNotContain("something to clear", text);
     }
 }

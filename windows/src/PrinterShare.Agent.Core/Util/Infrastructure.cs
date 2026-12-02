@@ -118,6 +118,23 @@ public static class AgentLog
 
     public static IReadOnlyList<string> RecentLines => Recent.ToArray();
 
+    /// <summary>Deletes the log files and the lines kept in memory, then notes when that happened.</summary>
+    public static void Clear()
+    {
+        lock (Gate)
+        {
+            while (Recent.TryDequeue(out _)) { }
+            if (_dir is not null)
+            {
+                foreach (var f in Directory.EnumerateFiles(_dir, "agent-*.log"))
+                {
+                    try { File.Delete(f); } catch { /* a file in use is cleared next time */ }
+                }
+            }
+        }
+        Info("Log cleared");
+    }
+
     public static void Info(string m) => Write("INFO", m);
     public static void Warn(string m) => Write("WARN", m);
     public static void Error(string m) => Write("ERROR", m);

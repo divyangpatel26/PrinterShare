@@ -41,7 +41,13 @@ internal sealed class TrayContext : ApplicationContext
         _host.StateChanged += () => _form.BeginInvokeSafe(UpdateTray);
 
         // Start Kestrel and the print worker off the UI thread.
-        _ = Task.Run(() => _host.StartAsync());
+        _ = Task.Run(async () =>
+        {
+            await _host.StartAsync();
+            try { await _host.StartAdminAsync(new WindowsDesktop(_host)); }
+            catch (Exception ex) { AgentLog.Error("Agent window couldn't start: " + ex.Message); }
+            _form.BeginInvokeSafe(_form.LoadUi);
+        });
 
         var firstRun = _host.Settings.Current.SharedPrinters.Count == 0;
         if (!startMinimized || firstRun) ShowForm();
@@ -89,14 +95,22 @@ internal sealed class TrayContext : ApplicationContext
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
-            using var body = new SolidBrush(Color.FromArgb(40, 90, 160));
+            // Slate printer with cyan / magenta / yellow ink dots, matching the agent window.
+            var key = Color.FromArgb(0x1B, 0x24, 0x30);
+            using var body = new SolidBrush(key);
             using var paper = new SolidBrush(Color.White);
-            using var pen = new Pen(Color.FromArgb(40, 90, 160), 2);
+            using var pen = new Pen(key, 2);
             g.FillRectangle(paper, 9, 2, 14, 10);
             g.DrawRectangle(pen, 9, 2, 14, 10);
             g.FillRectangle(body, 3, 11, 26, 12);
             g.FillRectangle(paper, 9, 19, 14, 11);
             g.DrawRectangle(pen, 9, 19, 14, 11);
+            using var cyan = new SolidBrush(Color.FromArgb(0x00, 0x89, 0xC7));
+            using var magenta = new SolidBrush(Color.FromArgb(0xC2, 0x1E, 0x73));
+            using var yellow = new SolidBrush(Color.FromArgb(0xE9, 0xA8, 0x00));
+            g.FillEllipse(cyan, 11, 23, 3, 3);
+            g.FillEllipse(magenta, 15, 23, 3, 3);
+            g.FillEllipse(yellow, 19, 23, 3, 3);
         }
         return Icon.FromHandle(bmp.GetHicon());
     }

@@ -14,8 +14,12 @@ You need: the Windows PC with the printer connected and its driver installed, th
 4. On the **Settings** tab: tick **Start PrinterShare Agent when I sign in to Windows**.
 5. Important: the Mac can print **only while the PC is awake, you're signed in, and the agent is running**. If the PC sleeps, wake it first, or set **Settings > System > Power > Sleep** to *Never* when plugged in. Closing the window keeps the agent running; use the tray menu **Quit** to stop it.
 
+### The PrinterShare window
+The tray icon opens the PrinterShare window: **Home** shows whether the printer is ready and how to connect each kind of device (with a QR code for phones); **Printers** turns sharing on per printer; **Devices** controls network printing and pairs Macs; **Activity** lists what was printed; **Settings** has start‑at‑sign‑in, the firewall button, this PC's details and the log.
+The window uses Microsoft Edge WebView2 (built into Windows 11 and current Windows 10). If it's missing, the window offers to open the same page in your browser, or to install WebView2. The page is only reachable from this PC (127.0.0.1) and needs a key that changes every time PrinterShare starts.
+
 ## 3. Share one printer (on the PC)
-**Printers** tab → tick your printer. Nothing is shared until you tick it. The status column shows Ready/Offline/Error.
+**Printers** page → tick your printer. Nothing is shared until you tick it. The status column shows Ready/Offline/Error.
 
 ## 4. Allow it through Windows Firewall (on the PC)
 The agent listens on **TCP 47631** (HTTPS printing from Macs), **TCP 47632** (AirPrint for iPhone/iPad, local network only, no API) and **UDP 5353** (Bonjour, so devices can find the printer). Allow only those ports, only for this program, only on **Private** networks, only from your **local subnet**.
@@ -35,7 +39,7 @@ The agent listens on **TCP 47631** (HTTPS printing from Macs), **TCP 47632** (Ai
   ```
   (If you added the rule with an earlier version, click **Add firewall rule (admin)…** again to get the Bonjour rule.)
 - If Windows shows its own "Allow access?" prompt on first start, allow **Private networks** only (untick Public).
-- Your Wi‑Fi must be a **Private** network: **Settings > Network & internet > Wi‑Fi > (your network) > Network profile type: Private**. The Settings tab shows the current profile in red if it's Public.
+- Your Wi‑Fi must be a **Private** network: **Settings > Network & internet > Wi‑Fi > (your network) > Network profile type: Private**. The Settings page shows the current profile in red if it's Public.
 - Check / remove later:
   ```powershell
   Get-NetFirewallRule -DisplayName "PrinterShare Agent (TCP 47631)" | Get-NetFirewallAddressFilter
@@ -44,7 +48,7 @@ The agent listens on **TCP 47631** (HTTPS printing from Macs), **TCP 47632** (Ai
 No router port forwarding, cloud account or internet access is used.
 
 ## 5a. Simplest: add the printer on the Mac like any network printer (no Mac app)
-With **Show ticked printers on this network** turned on (PC → Printers tab; on by default):
+With **Show ticked printers on this network** turned on (PC → Printers page; on by default):
 1. On the Mac: **System Settings > Printers & Scanners > Add Printer, Scanner or Fax…**
 2. Your printer appears by its Windows printer name, for example *HP Smart Tank 500 series* (kind: Bonjour / Secure AirPrint). Select it; **Use** should show *Secure AirPrint* (or *AirPrint*). Click **Add**.
 3. Print from any app with ⌘P.
@@ -69,11 +73,11 @@ The agent is a standard **IPP Everywhere** printer at `ipp://<PC IP>/ipp/print` 
 |---|---|---|
 | **Android 8+** | Settings › Connected devices › Connection preferences › Printing › **Default Print Service** = On; then Share › Print in any app | Default Print Service › ⋮ › **Add printer** › *Add printer by IP address* › PC's IP |
 | **Windows 10/11 laptop** | Settings › Bluetooth & devices › Printers & scanners › **Add device** | *The printer that I want isn't listed* › *Select a shared printer by name* › `http://<PC IP>:631/ipp/print` |
-| **Mac** | System Settings › Printers & Scanners › Add Printer | Add Printer › **IP** tab › Address = PC's IP, Protocol = IPP, Queue = `ipp/print` |
+| **Mac** | System Settings › Printers & Scanners › Add Printer | Add Printer › **IP** tab (globe icon) › Address = PC's IP, Protocol = **Internet Printing Protocol – IPP**, Queue = `ipp/print`; wait until **Use** shows *Secure AirPrint* / *AirPrint* (not *Generic PostScript Printer*), then **Add**. Terminal equivalent: `lpadmin -p HP -E -v ipp://<PC IP>/ipp/print -m everywhere` |
 | **Chromebook / Linux** | Settings › Printers › Add (auto‑detected) | Add manually: Protocol IPP, Address = PC's IP, Queue = `ipp/print` |
 | **iPhone / iPad** | Share › Print | QR code on the PC (§ above) |
 
-Notes: `/ipp/print` is Windows' default printer if it's shared, otherwise the first shared printer; every shared printer also has its own address `ipp://<PC IP>/ipp/print/<id>` (listed by Bonjour). Click **Add firewall rule (admin)…** again after updating the agent so TCP 631 is allowed. If another program on the PC already uses port 631, the agent shows the fallback port on the Connect tab.
+Notes: `/ipp/print` is Windows' default printer if it's shared, otherwise the first shared printer; every shared printer also has its own address `ipp://<PC IP>/ipp/print/<id>` (listed by Bonjour). Click **Add firewall rule (admin)…** again after updating the agent so TCP 631 is allowed. If another program on the PC already uses port 631, the agent shows the fallback port on the Home page (Connect a device).
 
 ## 5. Install the Mac app (optional: paired Macs only)
 Open `PrinterShare-0.1.0.dmg` and drag **PrinterShare** to **Applications**, then open it. It is a small bridge: it only connects your Mac to the PC and keeps the PC's printer in macOS. It lives in the **menu bar** (printer icon).
@@ -81,8 +85,8 @@ Open `PrinterShare-0.1.0.dmg` and drag **PrinterShare** to **Applications**, the
 - The first time it connects to the PC, macOS asks to allow **Local Network** access: click **Allow**. (Change later in System Settings > Privacy & Security > Local Network.)
 
 ## 6. Connect the Mac to the PC (once)
-1. On the PC: tray menu or **Macs** tab → **Pair a Mac…**. A 6‑digit code (valid 5 minutes, single use) and the certificate fingerprint appear.
-2. On the Mac: **Connect to PC…** → enter the IP address shown on the PC's Macs tab (e.g. `192.168.1.23`) or its name (`DESKTOP-ABC.local`) → **Connect**.
+1. On the PC: tray menu or **Devices** tab → **Pair a Mac…**. A 6‑digit code (valid 5 minutes, single use) and the certificate fingerprint appear.
+2. On the Mac: **Connect to PC…** → enter the IP address shown on the PC's Devices page (e.g. `192.168.1.23`) or its name (`DESKTOP-ABC.local`) → **Connect**.
 3. The Mac shows the fingerprint it received. **Compare it with the PC screen, character by character.** If they match, tick *The fingerprint matches*; if not, stop — something else answered.
 4. Type the code → **Pair**. The PC's shared printer is added to your Mac automatically; the window shows it as **In Print dialog** ✓. No password prompt is needed for an administrator account.
 
@@ -105,13 +109,13 @@ Print from any app with ⌘P and choose the printer marked “on <your PC>”. Y
 ## When something goes wrong
 | You see | What to do |
 |---|---|
-| *No response from … (timed out)* | PC asleep/off or agent not running; IP changed (compare the Macs tab, then right‑click the PC → **Edit Address…**); firewall rule missing or network set to Public; guest Wi‑Fi / "AP/client isolation" on the router blocks device‑to‑device traffic — use the main network or turn isolation off. |
+| *No response from … (timed out)* | PC asleep/off or agent not running; IP changed (compare the Devices page, then right‑click the PC → **Edit Address…**); firewall rule missing or network set to Public; guest Wi‑Fi / "AP/client isolation" on the router blocks device‑to‑device traffic — use the main network or turn isolation off. |
 | *Reached … but nothing answered on port 47631* | The PC is up but the agent isn't running (start it) or the port is blocked/used by another app (the window header shows "Port … already in use"). |
 | *Can't find "DESKTOP-ABC.local"* | Use the IP address instead. |
 | *macOS is blocking local network access* | System Settings > Privacy & Security > Local Network → enable PrinterShare. |
 | *The PC's security certificate has changed* | Expected only if you regenerated the certificate or reinstalled the agent with a fresh data folder. Then right‑click the PC → **Re‑pair…**. Otherwise don't continue. |
 | *This Mac isn't paired anymore* | It was removed on the PC. Re‑pair with a new code. |
-| Job stuck in the Windows queue / printer offline | Turn the printer on / reconnect USB. In Windows, open the printer queue and untick **Use Printer Offline** if set. Cancel it from the Mac's print queue or the PC's Jobs tab if you no longer want it. |
+| Job stuck in the Windows queue / printer offline | Turn the printer on / reconnect USB. In Windows, open the printer queue and untick **Use Printer Offline** if set. Cancel it from the Mac's print queue or the PC's Activity page if you no longer want it. |
 | IP address keeps changing | Give the PC a DHCP reservation in your router, then Edit Address once. |
 | Printer not shown on the iPhone | Same checks as the row below, plus the firewall rule for **TCP 47632** (click *Add firewall rule (admin)…* again on the PC after updating). |
 | Printer not listed under **Add Printer** | PC awake, agent running, printer ticked, *Show ticked printers on this network* on; firewall rule for **UDP 5353** added; Mac and PC on the same Wi‑Fi (not a guest network). If it still doesn't show, use the Mac app (§5–6), which adds the printer by IP address without Bonjour. |

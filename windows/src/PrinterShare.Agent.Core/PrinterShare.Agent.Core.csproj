@@ -11,6 +11,12 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <!-- PDFtoImage (MIT) wraps PDFium (BSD-3-Clause, via bblanchon.PDFium) and SkiaSharp (MIT). -->
     <PackageReference Include="PDFtoImage" Version="5.4.0" />
+    <!-- QR code for the phone setup link in the agent window (MIT). -->
+    <PackageReference Include="QRCoder" Version="1.9.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The agent window (served on 127.0.0.1 and shown in WebView2). -->
+    <EmbeddedResource Include="Admin\admin.html" LogicalName="PrinterShare.Agent.Admin.admin.html" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PrinterShare.Agent.Tests" />

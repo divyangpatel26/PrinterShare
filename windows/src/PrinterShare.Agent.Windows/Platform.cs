@@ -1,3 +1,4 @@
+using System.IO;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.Win32;
@@ -31,8 +32,26 @@ public static class StartupRegistration
     public static void Set(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (enabled) key.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --minimized");
+        if (enabled) key.SetValue(ValueName, Command);
         else key.DeleteValue(ValueName, throwOnMissingValue: false);
+    }
+
+    private static string Command => $"\"{Environment.ProcessPath}\" --minimized";
+
+    /// <summary>If sign-in start is on but points at another copy of the app (e.g. the old per-user install
+    /// before the move to Program Files), point it at this one.</summary>
+    public static void RepairPath()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (key?.GetValue(ValueName) is string current && !string.Equals(current, Command, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue(ValueName, Command);
+                Util.AgentLog.Info("Updated start-at-sign-in to this copy of PrinterShare.");
+            }
+        }
+        catch (Exception ex) { Util.AgentLog.Warn($"Couldn't update start-at-sign-in: {ex.Message}"); }
     }
 }
 
@@ -84,5 +103,42 @@ public static class Firewall
             return output.Trim();
         }
         catch (Exception ex) { return "Unknown (" + ex.Message + ")"; }
+    }
+}
+
+/// <summary>
+/// Removes an older per-user copy (%LOCALAPPDATA%\Programs\PrinterShare Agent) once this user runs the
+/// per-machine copy from Program Files. Setup does this for the account that installs; this covers other accounts.
+/// Only the old program files, its Start-menu shortcut and its per-user Apps entry are removed — never user data.
+/// </summary>
+public static class LegacyInstall
+{
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrinterShareAgent";
+
+    public static void CleanUp()
+    {
+        try
+        {
+            var oldDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "PrinterShare Agent");
+            var exeDir = Path.GetDirectoryName(Environment.ProcessPath) ?? "";
+            if (string.Equals(Path.GetFullPath(oldDir).TrimEnd('\\'), Path.GetFullPath(exeDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                return; // we *are* the per-user copy
+            if (!exeDir.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), StringComparison.OrdinalIgnoreCase))
+                return; // only the Program Files copy replaces the old one
+            var removed = false;
+            foreach (var f in new[] { "PrinterShareAgent.exe", "Uninstall.exe" })
+            {
+                var path = Path.Combine(oldDir, f);
+                if (File.Exists(path)) { File.Delete(path); removed = true; }
+            }
+            if (Directory.Exists(oldDir) && !Directory.EnumerateFileSystemEntries(oldDir).Any()) Directory.Delete(oldDir);
+            var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PrinterShare Agent.lnk");
+            if (File.Exists(shortcut)) { File.Delete(shortcut); removed = true; }
+            using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                if (key is not null) removed = true;
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+            if (removed) Util.AgentLog.Info("Removed the earlier per-user copy of PrinterShare Agent.");
+        }
+        catch (Exception ex) { Util.AgentLog.Warn($"Couldn't remove the earlier per-user copy: {ex.Message}"); }
     }
 }

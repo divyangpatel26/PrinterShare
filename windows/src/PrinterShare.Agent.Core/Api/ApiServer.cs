@@ -56,7 +56,7 @@ public sealed class ApiServer : IAsyncDisposable
     }
 
     private static readonly System.Text.RegularExpressions.Regex PlainAllowed =
-        new(@"^(/ipp/print|/ipp/print/p_[0-9a-f]{16}|/iphone|/setup|/iphone/printershare\.mobileconfig)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new(@"^(/|/ipp|/ipp/print|/ipp/print/p_[0-9a-f]{16}|/iphone|/setup|/iphone/printershare\.mobileconfig)$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private void Map(WebApplication app)
     {
@@ -186,6 +186,10 @@ public sealed class ApiServer : IAsyncDisposable
         // by IP address" on Android, Windows, macOS and ChromeOS.
         app.MapPost(Ipp.IppPrinterService.PathPrefix, (HttpContext http) =>
             _ctx.Ipp.HandleAsync(http, _ctx.Printers.DefaultSharedId() ?? "p_0000000000000000", null));
+        // Same default printer when someone adds it by IP and leaves the queue empty ("ipp://PC/") or types "ipp".
+        foreach (var path in new[] { "/", "/ipp" })
+            app.MapPost(path, (HttpContext http) =>
+                _ctx.Ipp.HandleAsync(http, _ctx.Printers.DefaultSharedId() ?? "p_0000000000000000", null));
 
         // Same printer, found via Bonjour on the local network (no pairing key); see AgentSettings.NetworkDiscovery.
         app.MapPost(Ipp.IppPrinterService.PathPrefix + "/{printerId}", (HttpContext http, string printerId) =>

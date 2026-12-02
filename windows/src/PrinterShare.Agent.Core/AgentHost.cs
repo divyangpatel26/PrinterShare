@@ -118,6 +118,33 @@ public sealed class AgentHost : IAsyncDisposable
         catch (SocketException) { return false; }
     }
 
+    // ------------------------------------------------------------------ agent window
+
+    private Admin.AdminServer? _admin;
+
+    /// <summary>Address of the agent's own window (127.0.0.1 + per-launch key); null until started.</summary>
+    public string? AdminUrl => _admin is { Port: > 0 } a ? a.Url : null;
+
+    /// <summary>Starts the local-only agent window. Uses the configured port, or any free one if it's taken.</summary>
+    public async Task StartAdminAsync(Admin.IDesktopIntegration desktop)
+    {
+        if (_admin is not null) return;
+        var admin = new Admin.AdminServer(this, desktop);
+        var port = Settings.Current.AdminPort > 0 && PortIsFree(Settings.Current.AdminPort, IPAddress.Loopback)
+            ? Settings.Current.AdminPort : FreeLoopbackPort();
+        await admin.StartAsync(port);
+        _admin = admin;
+    }
+
+    private static int FreeLoopbackPort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var p = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return p;
+    }
+
     public void RevokeClient(string clientId)
     {
         Clients.Revoke(clientId);
@@ -227,6 +254,7 @@ public sealed class AgentHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_admin is not null) { await _admin.DisposeAsync(); _admin = null; }
         lock (_mdnsGate) { _mdns?.Dispose(); _mdns = null; }
         if (_server is not null) await _server.DisposeAsync();
         Jobs.Dispose();

@@ -123,6 +123,18 @@ public sealed partial class JobManager : IDisposable
 
     public IReadOnlyList<JobRecord> AllJobs => _store.All();
 
+    /// <summary>Removes finished jobs (printed, failed, cancelled…) from the history. Jobs still waiting or printing
+    /// stay, because they are still being tracked. Returns how many were removed.</summary>
+    public int ClearFinished()
+    {
+        var removed = _store.All().Count(j => j.State.IsFinal());
+        if (removed == 0) return 0;
+        _store.RemoveWhere(j => j.State.IsFinal());
+        AgentLog.Info($"Activity cleared ({removed} finished job(s) removed)");
+        JobsChanged?.Invoke();
+        return removed;
+    }
+
     [GeneratedRegex("^[A-Za-z0-9_-]{8,64}$")]
     private static partial Regex JobIdPattern();
 

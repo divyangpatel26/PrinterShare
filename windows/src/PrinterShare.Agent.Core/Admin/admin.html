@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrinterShare</title>
+<style>
+  :root {
+    --paper: #FBFCFE;      /* page background: cool sheet white */
+    --platen: #EEF1F6;     /* panels, rails */
+    --rule: #DCE1E9;       /* hairlines */
+    --key: #1B2430;        /* "key" ink: text, slot */
+    --key-2: #4F5B6C;      /* secondary text */
+    --cyan: #0089C7;       /* iPhone & iPad, in-progress */
+    --magenta: #C21E73;    /* Mac */
+    --yellow: #E9A800;     /* Android (as an edge colour, never text) */
+    --ok: #127F55;         /* status only */
+    --warn: #A86300;
+    --bad: #BF2F38;
+    --radius-slot: 16px; --radius-sheet: 6px; --radius-tile: 12px; --radius-ctl: 8px;
+    --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 15px/1.5 var(--font); color: var(--key); background: var(--paper); display: grid; grid-template-columns: 216px 1fr; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  /* ---------- rail ---------- */
+  nav { background: var(--platen); border-right: 1px solid var(--rule); display: flex; flex-direction: column; padding: 18px 10px; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 20px; font: 600 17px var(--font-display); }
+  .brand svg { flex: none; }
+  nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; border: 0; border-radius: var(--radius-ctl); background: none; text-align: left; cursor: pointer; color: var(--key-2); }
+  nav button:hover { background: #E3E8F0; color: var(--key); }
+  nav button[aria-current="page"] { background: #fff; color: var(--key); font-weight: 600; box-shadow: inset 3px 0 0 var(--key); }
+  nav button svg { flex: none; }
+  .rail-foot { margin-top: auto; padding: 12px; font-size: 13px; color: var(--key-2); display: flex; gap: 8px; align-items: flex-start; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; margin-top: 6px; background: var(--key-2); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+
+  /* ---------- content ---------- */
+  main { overflow-y: auto; padding: 36px 44px 60px; }
+  .view { max-width: 820px; }
+  h1 { font: 600 28px/1.2 var(--font-display); margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font: 600 18px/1.3 var(--font-display); margin: 34px 0 10px; }
+  .lede { color: var(--key-2); margin: 0 0 22px; max-width: 62ch; }
+  .muted { color: var(--key-2); }
+  .small { font-size: 13px; }
+
+  /* ---------- hero: sheet coming out of the printer slot ---------- */
+  .printer { position: relative; margin: 6px 0 8px; }
+  .slot { height: 34px; background: var(--key); border-radius: var(--radius-slot) var(--radius-slot) 6px 6px; position: relative; z-index: 2;
+          box-shadow: inset 0 -6px 0 #0F151D; }
+  .slot::after { content: ""; position: absolute; left: 7%; right: 7%; bottom: 7px; height: 4px; border-radius: 2px; background: #0A0E13; }
+  .feed { overflow: hidden; margin: -10px 7% 0; padding-bottom: 14px; }
+  .sheet { background: #fff; border-radius: 0 0 var(--radius-sheet) var(--radius-sheet); padding: 30px 34px 26px;
+           box-shadow: 0 1px 0 var(--rule), 0 10px 24px -14px rgba(27,36,48,.35); position: relative; }
+  .sheet::before { /* tear-off perforation along the top of the sheet */
+    content: ""; position: absolute; left: 0; right: 0; top: 8px; border-top: 2px dotted var(--rule); }
+  .sheet .state { font: 700 38px/1.1 var(--font-display); letter-spacing: -0.02em; margin: 8px 0 10px; }
+  .sheet .state.ok { color: var(--ok); } .sheet .state.warn { color: var(--warn); } .sheet .state.bad { color: var(--bad); }
+  .sheet p { margin: 0 0 4px; max-width: 58ch; }
+  .sheet .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--platen); display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--key-2); }
+  .sheet .actions { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet.feeding { animation: feed .9s cubic-bezier(.2,.7,.2,1) both; }
+    @keyframes feed { from { transform: translateY(-72%); } to { transform: none; } }
+  }
+
+  /* ---------- device tiles ---------- */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .tile { border: 1px solid var(--rule); border-radius: var(--radius-tile); background: #fff; padding: 16px 14px 14px; text-align: left; cursor: pointer;
+          display: flex; flex-direction: column; gap: 10px; position: relative; overflow: hidden; }
+  .tile::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 5px; background: var(--ink); }
+  .tile:hover { border-color: #C3CAD6; }
+  .tile[aria-pressed="true"] { border-color: var(--key); box-shadow: 0 0 0 1px var(--key); }
+  .tile .name { font-weight: 600; }
+  .tile .how { font-size: 13px; color: var(--key-2); }
+  .tile svg { color: var(--key); }
+  .guide { margin-top: 14px; border: 1px solid var(--rule); border-radius: var(--radius-tile); background: #fff; padding: 22px 24px; display: grid; grid-template-columns: 1fr auto; gap: 24px; }
+  .guide h3 { margin: 0 0 8px; font: 600 16px var(--font-display); }
+  .guide ol { margin: 0; padding-left: 20px; } .guide li { margin: 6px 0; }
+  .guide .alt { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--platen); }
+  .qr { width: 168px; text-align: center; font-size: 13px; color: var(--key-2); }
+  .qr img { width: 168px; height: 168px; display: block; border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
+  .address { display: inline-flex; align-items: center; gap: 8px; background: var(--platen); border-radius: 6px; padding: 3px 4px 3px 10px; font-weight: 600; user-select: all; }
+  .address button { border: 0; background: #fff; border-radius: 5px; padding: 2px 9px; font-size: 13px; cursor: pointer; }
+
+  /* ---------- lists ---------- */
+  .list { border: 1px solid var(--rule); border-radius: var(--radius-tile); background: #fff; }
+  .row { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--platen); }
+  .row:first-child { border-top: 0; }
+  .row .title { font-weight: 600; } .row .sub { font-size: 13px; color: var(--key-2); }
+  .empty { padding: 26px 18px; color: var(--key-2); }
+  .chip { display: inline-block; font-size: 12.5px; font-weight: 600; border-radius: 999px; padding: 2px 10px; background: var(--platen); color: var(--key-2); white-space: nowrap; }
+  .chip.ok { background: #E3F4EC; color: var(--ok); } .chip.run { background: #E1F1FA; color: var(--cyan); }
+  .chip.warn { background: #FBF0DC; color: var(--warn); } .chip.bad { background: #FBE6E7; color: var(--bad); }
+
+  /* ---------- controls ---------- */
+  .btn { border: 1px solid var(--rule); background: #fff; border-radius: var(--radius-ctl); padding: 7px 16px; cursor: pointer; font-weight: 600; }
+  .btn:hover { border-color: #B8C0CC; }
+  .btn.primary { background: var(--key); border-color: var(--key); color: #fff; }
+  .btn.primary:hover { background: #2A3646; }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .switch { position: relative; width: 44px; height: 24px; flex: none; }
+  .switch input { appearance: none; margin: 0; width: 44px; height: 24px; border-radius: 12px; background: #C5CCD7; cursor: pointer; transition: background .15s; }
+  .switch input:checked { background: var(--ok); }
+  .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .switch input:checked::after { transform: translateX(20px); }
+  .setting { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; padding: 16px 18px; border-top: 1px solid var(--platen); }
+  .setting:first-child { border-top: 0; }
+  .setting .title { font-weight: 600; } .setting .sub { font-size: 13px; color: var(--key-2); max-width: 60ch; }
+  .note { border-left: 3px solid var(--warn); background: #FFF8EB; padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 12px 0; font-size: 14px; }
+  .note.bad { border-color: var(--bad); background: #FDF0F0; }
+
+  /* ---------- pairing ---------- */
+  .pair { display: grid; grid-template-columns: auto 1fr; gap: 26px; align-items: center; background: #fff; border: 1px solid var(--rule); border-radius: var(--radius-tile); padding: 22px 24px; margin-bottom: 14px; }
+  .code { font: 700 46px/1 var(--font-display); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+  .timer { height: 4px; border-radius: 2px; background: var(--platen); margin-top: 12px; overflow: hidden; }
+  .timer i { display: block; height: 100%; background: var(--cyan); }
+  .fp { font: 13px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace; word-spacing: .2em; color: var(--key-2); }
+
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .head .btn { margin-top: 4px; flex: none; }
+  .log-tools { display: flex; justify-content: flex-end; margin: 10px 0 8px; }
+  details { margin-top: 10px; } summary { cursor: pointer; font-weight: 600; }
+  pre.log { background: var(--key); color: #DDE3EC; border-radius: 8px; padding: 14px; font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; max-height: 320px; overflow: auto; white-space: pre-wrap; }
+
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px); background: var(--key); color: #fff; padding: 10px 18px; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; font-weight: 600; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 1000px) {
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    main { padding: 28px 28px 56px; }
+  }
+  @media (max-width: 700px) {
+    body { grid-template-columns: 1fr; }
+    nav { flex-direction: row; flex-wrap: wrap; padding: 8px; border-right: 0; border-bottom: 1px solid var(--rule); }
+    .brand, .rail-foot { display: none; }
+    nav button { width: auto; }
+    main { padding: 24px 18px 48px; }
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .guide { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<nav aria-label="Sections">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+      <rect x="2" y="9" width="22" height="10" rx="3" fill="#1B2430"/>
+      <rect x="7" y="3" width="12" height="7" rx="1" fill="#fff" stroke="#1B2430" stroke-width="1.6"/>
+      <rect x="7" y="16" width="12" height="8" rx="1" fill="#fff" stroke="#1B2430" stroke-width="1.6"/>
+      <circle cx="9" cy="20" r="1.3" fill="#0089C7"/><circle cx="13" cy="20" r="1.3" fill="#C21E73"/><circle cx="17" cy="20" r="1.3" fill="#E9A800"/>
+    </svg>
+    PrinterShare
+  </div>
+  <button data-view="home" aria-current="page"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 8 9 2.5 15.5 8v7.5h-4.5V11H7v4.5H2.5z"/></svg>Home</button>
+  <button data-view="printers"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="6" width="14" height="7" rx="2"/><path d="M5 6V2.5h8V6M5 11h8v4.5H5z"/></svg>Printers</button>
+  <button data-view="devices"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="1.8" width="8" height="14.4" rx="2"/><path d="M8 13.5h2"/></svg>Devices</button>
+  <button data-view="activity"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 2.5h7l3 3v10H4z"/><path d="M6.5 9h5M6.5 12h5"/></svg>Activity</button>
+  <button data-view="settings"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="2.6"/><path d="M9 1.8v2.2M9 14v2.2M1.8 9h2.2M14 9h2.2M3.9 3.9l1.6 1.6M12.5 12.5l1.6 1.6M3.9 14.1l1.6-1.6M12.5 5.5l1.6-1.6"/></svg>Settings</button>
+  <div class="rail-foot"><span class="dot" id="railDot"></span><span id="railText">Connecting…</span></div>
+</nav>
+
+<main id="main" tabindex="-1"></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+// ---------- access key: passed once in the URL fragment by the tray app, never sent over the network ----------
+const hashKey = new URLSearchParams(location.hash.slice(1)).get("t");
+if (hashKey) { sessionStorage.setItem("psKey", hashKey); history.replaceState(null, "", location.pathname); }
+const KEY = sessionStorage.getItem("psKey") || "";
+
+let state = null, view = "home", device = "iphone", firstPaint = true, busy = false;
+
+async function api(path, body) {
+  const res = await fetch("/api/" + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "X-Admin-Token": KEY, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) throw new Error("This window has expired. Close it and open PrinterShare again from the tray icon.");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Something went wrong (" + res.status + ").");
+  return data;
+}
+
+// ---------- tiny DOM helper: all text goes through textContent ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") el.innerHTML = v; // only used for static SVG icons below
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2400);
+}
+
+async function act(path, body, done) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await api(path, body ?? {}); // actions are always POST
+    if (r && r.agent) state = r; else if (r && r.state) state = r.state;
+    if (done) done(r);
+    render();
+  } catch (e) { toast(e.message); }
+  finally { busy = false; }
+}
+
+function copy(text) {
+  navigator.clipboard?.writeText(text).then(() => toast("Copied"), () => toast(text));
+}
+
+function address(text) {
+  return h("span", { class: "address" }, text, h("button", { type: "button", onclick: () => copy(text), "aria-label": "Copy " + text }, "Copy"));
+}
+
+// ---------- status ----------
+function sharedPrinters() { return (state?.printers || []).filter(p => p.shared); }
+
+function status() {
+  const a = state.agent, shared = sharedPrinters();
+  if (a.state === "error") return { tone: "bad", head: "PrinterShare can't start", lines: [a.detail || "See Settings › Log for details."], action: ["Open settings", () => go("settings")] };
+  if (a.state !== "running") return { tone: "", head: "Starting…", lines: ["Getting the printer service ready."] };
+  if (shared.length === 0) return { tone: "warn", head: "Choose a printer to share", lines: ["No printer is shared yet, so other devices can't print."], action: ["Choose printer", () => go("printers")] };
+  const bad = shared.find(p => ["offline", "error", "paused"].includes(p.status));
+  if (bad) return { tone: "warn", head: "Printer needs attention", lines: [bad.name + ": " + (bad.detail || bad.status) + ".", "Jobs wait on this PC and print once it's fixed."] };
+  const names = shared.map(p => p.name).join(" and ");
+  if (!state.networkDiscovery) return { tone: "warn", head: "Ready for paired Macs only", lines: [names + " is shared, but phones and other computers can't find it."], action: ["Let devices find it", () => act("discovery", { enabled: true }, () => toast("Devices can find your printer"))] };
+  return { tone: "ok", head: "Ready to print", lines: [names + (shared.length > 1 ? " are" : " is") + " shared with phones, tablets and computers on your network.", "Keep this PC on while others print."] };
+}
+
+function railStatus() {
+  const s = status();
+  document.getElementById("railDot").className = "dot " + (s.tone === "ok" ? "ok" : s.tone === "bad" ? "bad" : s.tone ? "warn" : "");
+  document.getElementById("railText").textContent = s.head;
+}
+
+// ---------- views ----------
+const ICONS = {
+  iphone: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="2" width="10" height="18" rx="2.5"/><path d="M10 17h2"/></svg>',
+  android: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 10a6 6 0 0 1 12 0v7H5z"/><path d="M7.5 5 6 3M14.5 5 16 3"/><circle cx="8.5" cy="8.5" r=".6" fill="currentColor"/><circle cx="13.5" cy="8.5" r=".6" fill="currentColor"/></svg>',
+  mac: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="16" height="11" rx="1.5"/><path d="M1.5 18h19"/></svg>',
+  windows: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7"/><rect x="12" y="3" width="7" height="7"/><rect x="3" y="12" width="7" height="7"/><rect x="12" y="12" width="7" height="7"/></svg>',
+};
+
+const DEVICES = [
+  { id: "iphone", name: "iPhone & iPad", ink: "var(--cyan)", how: "AirPrint" },
+  { id: "android", name: "Android", ink: "var(--yellow)", how: "Default Print Service" },
+  { id: "mac", name: "Mac", ink: "var(--magenta)", how: "Add Printer" },
+  { id: "windows", name: "Windows laptop", ink: "var(--key)", how: "Add device" },
+];
+
+function guide(id) {
+  const ip = state.ip || "this PC's address";
+  const name = sharedPrinters()[0]?.name || "the printer";
+  const qr = state.setupUrl ? h("div", { class: "qr" }, h("img", { src: "/api/qr.svg?k=" + encodeURIComponent(state.setupUrl), alt: "QR code for " + state.setupUrl }), "Scan with the phone's camera") : null;
+  const steps = {
+    iphone: [h("h3", {}, "Print from an iPhone or iPad"),
+      h("ol", {}, h("li", {}, "Open what you want to print, then tap Share › Print."),
+                  h("li", {}, "Tap Printer and choose ", h("b", {}, name), "."),
+                  h("li", {}, "Tap Print.")),
+      h("p", { class: "alt small" }, "Printer not in the list? The phone is probably on a different Wi‑Fi network. Scan the code once and tap Install printer on this iPhone.")],
+    android: [h("h3", {}, "Print from an Android phone or tablet"),
+      h("ol", {}, h("li", {}, "Open Settings and search for Printing. Turn on Default Print Service."),
+                  h("li", {}, "If ", h("b", {}, name), " isn't listed: tap ⋮ › Add printer › Add printer by IP address, and enter ", address(ip), "."),
+                  h("li", {}, "In any app, choose Print and pick the printer.")),
+      h("p", { class: "alt small" }, "No Printing setting on your phone? Scan the code for steps for your phone's brand.")],
+    mac: [h("h3", {}, "Print from a Mac"),
+      h("ol", {}, h("li", {}, "Open System Settings › Printers & Scanners › Add Printer."),
+                  h("li", {}, "Choose ", h("b", {}, name), " and click Add."),
+                  h("li", {}, "If it isn't listed: choose the IP tab, enter ", address(ip), ", Protocol IPP, Queue ", h("b", {}, "ipp/print"), ".")),
+      h("p", { class: "alt small" }, "Prefer the PrinterShare app for Mac? Pair it on the Devices page.")],
+    windows: [h("h3", {}, "Print from another Windows laptop"),
+      h("ol", {}, h("li", {}, "Open Settings › Bluetooth & devices › Printers & scanners › Add device."),
+                  h("li", {}, "Choose ", h("b", {}, name), "."),
+                  h("li", {}, "If it isn't listed: The printer that I want isn't listed › Select a shared printer by name, and enter ", address(state.windowsUrl || ip), "."))],
+  };
+  return h("div", { class: "guide", id: "guide" }, h("div", {}, steps[id]), id === "iphone" || id === "android" ? qr : null);
+}
+
+function viewHome() {
+  const s = status();
+  const sheet = h("div", { class: "sheet" + (firstPaint ? " feeding" : "") },
+    h("div", { class: "state " + s.tone, role: "status" }, s.head),
+    s.lines.map((l, i) => h("p", { class: i ? "muted" : "" }, l)),
+    s.action ? h("div", { class: "actions" }, h("button", { class: "btn primary", type: "button", onclick: s.action[1] }, s.action[0])) : null,
+    h("div", { class: "foot" },
+      h("span", {}, "This PC: " + state.agent.pcName),
+      state.ip ? h("span", {}, "Address: " + state.ip) : h("span", {}, "Not connected to a network")));
+  return h("div", { class: "view" },
+    h("div", { class: "printer", "aria-label": "Printer status" }, h("div", { class: "slot" }), h("div", { class: "feed" }, sheet)),
+    h("h2", {}, "Connect a device"),
+    !state.networkDiscovery ? h("p", { class: "note" }, "Phones and other computers can't see the printer right now. Turn on Let devices on my network find the printer on the Devices page.") : null,
+    h("div", { class: "tiles", role: "group", "aria-label": "Device type" }, DEVICES.map(d =>
+      h("button", { class: "tile", type: "button", style: "--ink:" + d.ink, "aria-pressed": String(device === d.id),
+                    onclick: () => { device = d.id; render(); document.getElementById("guide")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); } },
+        h("span", { html: ICONS[d.id], "aria-hidden": "true" }), h("span", { class: "name" }, d.name), h("span", { class: "how" }, d.how)))),
+    guide(device),
+    recentJobs(3));
+}
+
+function viewPrinters() {
+  const list = state.printers || [];
+  return h("div", { class: "view" },
+    h("h1", {}, "Printers"),
+    h("p", { class: "lede" }, "Turn on sharing for the printers other devices may use. Check first that Windows can print a test page on them."),
+    h("div", { class: "list" }, list.length === 0
+      ? h("div", { class: "empty" }, "Windows has no printers installed. Connect your printer and install its driver, then it appears here.")
+      : list.map(p => h("div", { class: "row" },
+          h("span", { html: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#1B2430" stroke-width="1.6"><rect x="2.5" y="8" width="17" height="8" rx="2"/><path d="M6 8V3h10v5M6 14h10v5H6z"/></svg>', "aria-hidden": "true" }),
+          h("div", {}, h("div", { class: "title" }, p.name, p.isDefault ? h("span", { class: "muted small" }, "  Windows default") : null),
+                       h("div", { class: "sub" }, printerChip(p), " ", p.detail && p.status !== "ready" ? p.detail : "")),
+          h("label", { class: "switch", title: p.shared ? "Shared" : "Not shared" },
+            h("input", { type: "checkbox", role: "switch", "aria-label": "Share " + p.name, checked: p.shared,
+                         onchange: e => act("printers/share", { queue: p.queue, shared: e.target.checked }, () => toast(e.target.checked ? p.name + " is shared" : p.name + " is no longer shared")) }))))));
+}
+
+function printerChip(p) {
+  const map = { ready: ["Ready", "ok"], busy: ["Printing", "run"], offline: ["Offline", "warn"], error: ["Needs attention", "bad"], paused: ["Paused", "warn"], unknown: ["Status unknown", ""] };
+  const [t, c] = map[p.status] || [p.status, ""];
+  return h("span", { class: "chip " + c }, t);
+}
+
+function viewDevices() {
+  const pairing = state.pairing;
+  let pairBox;
+  if (pairing) {
+    const left = Math.max(0, (new Date(pairing.expiresAt) - Date.now()) / 1000);
+    pairBox = h("div", { class: "pair" },
+      h("div", {}, h("div", { class: "code", "aria-label": "Pairing code " + pairing.code.split("").join(" ") }, pairing.code.slice(0, 3) + " " + pairing.code.slice(3)),
+                   h("div", { class: "timer", "aria-hidden": "true" }, h("i", { style: "width:" + (left / 300 * 100) + "%" }))),
+      h("div", {},
+        h("p", { style: "margin:0 0 6px" }, "Enter this code in PrinterShare on the Mac. It works once and expires in " + Math.floor(left / 60) + ":" + String(Math.floor(left % 60)).padStart(2, "0") + "."),
+        h("p", { class: "small muted", style: "margin:0 0 4px" }, "Check that the Mac shows this fingerprint:"),
+        h("div", { class: "fp" }, state.agent.fingerprint),
+        h("button", { class: "btn", type: "button", style: "margin-top:10px", onclick: () => act("pairing/stop") }, "Stop pairing")));
+  }
+  const macs = state.macs || [];
+  return h("div", { class: "view" },
+    h("h1", {}, "Devices"),
+    h("p", { class: "lede" }, "Phones, tablets and computers on your network use the printer directly. Macs can also use the PrinterShare app."),
+    h("div", { class: "list" },
+      h("div", { class: "setting" },
+        h("div", {}, h("div", { class: "title" }, "Let devices on my network find the printer"),
+                     h("div", { class: "sub" }, "iPhone, iPad, Android, Mac, Windows and Chromebook can print without pairing. Only devices on your home network can reach it.")),
+        h("label", { class: "switch" }, h("input", { type: "checkbox", role: "switch", "aria-label": "Let devices on my network find the printer", checked: state.networkDiscovery,
+          onchange: e => act("discovery", { enabled: e.target.checked }, () => toast(e.target.checked ? "Devices can find your printer" : "Only paired Macs can print")) }))),
+      state.ippUrl ? h("div", { class: "setting" },
+        h("div", {}, h("div", { class: "title" }, "Printer address"),
+                     h("div", { class: "sub" }, "For adding the printer by hand on a device that doesn't find it.",
+                       state.agent.standardIppActive ? "" : " Port 631 is used by another program on this PC, so this address includes a different port.")),
+        address(state.ippUrl)) : null),
+    h("h2", {}, "Macs with PrinterShare"),
+    pairBox,
+    h("div", { class: "list" }, macs.length === 0
+      ? h("div", { class: "empty" }, "No Macs paired. You only need this for the PrinterShare app on a Mac; the Mac's own Add Printer works without it.")
+      : macs.map(m => h("div", { class: "row" },
+          h("span", { html: ICONS.mac, "aria-hidden": "true" }),
+          h("div", {}, h("div", { class: "title" }, m.name),
+                       h("div", { class: "sub" }, "Paired " + when(m.pairedAt) + (m.lastSeenAt ? ", last connected " + when(m.lastSeenAt) : ", not connected yet"))),
+          h("button", { class: "btn danger", type: "button", onclick: () => { if (confirm("Remove " + m.name + "? It won't be able to print here until it's paired again.")) act("macs/remove", { clientId: m.clientId }, () => toast(m.name + " removed")); } }, "Remove")))),
+    pairing ? null : h("div", { style: "margin-top:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => act("pairing/start") }, "Pair a Mac")));
+}
+
+const JOB = {
+  Received: ["Waiting", ""], Preparing: ["Preparing", "run"], Spooling: ["Sending to printer", "run"], SentToWindows: ["In printer queue", "run"],
+  Printing: ["Printing", "run"], Printed: ["Printed", "ok"], LeftQueue: ["Done", "ok"], Failed: ["Failed", "bad"],
+  CancelRequested: ["Cancelling", ""], Cancelled: ["Cancelled", ""], OutcomeUnknown: ["Check printer", "warn"],
+};
+
+function jobRow(j) {
+  const [label, tone] = JOB[j.state] || [j.state, ""];
+  const progress = j.state === "Spooling" ? " (" + j.pagesSent + " of " + j.pages + ")" : "";
+  return h("div", { class: "row" },
+    h("span", { class: "chip " + tone }, label + progress),
+    h("div", {}, h("div", { class: "title" }, j.document),
+                 h("div", { class: "sub" }, j.from + " to " + j.printer + ", " + j.pages + (j.pages === 1 ? " page" : " pages") + (j.copies > 1 ? " × " + j.copies : "") + ", " + when(j.createdAt)),
+                 j.state === "Failed" || j.state === "OutcomeUnknown" || (j.message && j.message.includes("Waiting")) ? h("div", { class: "sub" }, j.message) : null),
+    j.final ? h("span") : h("button", { class: "btn", type: "button", onclick: () => act("jobs/cancel", { clientId: j.clientId, jobId: j.jobId }, r => toast(r.message)) }, "Cancel"));
+}
+
+function recentJobs(n) {
+  const jobs = (state.jobs || []).slice(0, n);
+  if (jobs.length === 0) return null;
+  return [h("h2", {}, "Recent prints"), h("div", { class: "list" }, jobs.map(jobRow)),
+          (state.jobs || []).length > n ? h("p", { class: "small" }, h("a", { href: "#", onclick: e => { e.preventDefault(); go("activity"); } }, "See all activity")) : null];
+}
+
+function viewActivity() {
+  const jobs = state.jobs || [];
+  const finished = jobs.filter(j => j.final).length;
+  const clear = () => {
+    const active = jobs.length - finished;
+    const msg = "Remove " + finished + (finished === 1 ? " finished print" : " finished prints") + " from Activity?" +
+      (active ? " " + active + (active === 1 ? " print that's" : " prints that are") + " still waiting or printing will stay." : "");
+    if (confirm(msg)) act("activity/clear", {}, r => toast(r.removed === 1 ? "Cleared 1 print" : "Cleared " + r.removed + " prints"));
+  };
+  return h("div", { class: "view" },
+    h("div", { class: "head" }, h("h1", {}, "Activity"),
+      h("button", { class: "btn", type: "button", disabled: finished === 0, onclick: clear,
+                    title: finished === 0 ? "Nothing finished to clear" : null }, "Clear activity")),
+    h("p", { class: "lede" }, "Everything printed through this PC in the last week."),
+    h("div", { class: "list" }, jobs.length === 0 ? h("div", { class: "empty" }, "Nothing printed yet. Print from a phone or computer and it shows up here.") : jobs.map(jobRow)));
+}
+
+let logLines = null;
+function viewSettings() {
+  const profiles = state.networkProfiles || "";
+  return h("div", { class: "view" },
+    h("h1", {}, "Settings"),
+    h("div", { class: "list" },
+      h("div", { class: "setting" },
+        h("div", {}, h("div", { class: "title" }, "Start PrinterShare when I sign in"), h("div", { class: "sub" }, "Others can only print while this PC is on, you're signed in, and PrinterShare is running.")),
+        h("label", { class: "switch" }, h("input", { type: "checkbox", role: "switch", "aria-label": "Start PrinterShare when I sign in", checked: state.launchAtSignIn,
+          onchange: e => act("startup", { enabled: e.target.checked }, () => toast(e.target.checked ? "PrinterShare starts when you sign in" : "PrinterShare won't start by itself")) }))),
+      h("div", { class: "setting" },
+        h("div", {}, h("div", { class: "title" }, "Windows Firewall"),
+                     h("div", { class: "sub" }, "Lets devices on your home network reach the printer (Private networks and your local network only). Windows asks for permission.")),
+        h("button", { class: "btn", type: "button", disabled: !state.canManageFirewall,
+          onclick: () => act("firewall", {}, r => toast(r.ok ? "Firewall updated" : "Firewall not changed")) }, "Allow through firewall"))),
+    /Public/.test(profiles) ? h("p", { class: "note bad" }, "Windows treats your network as Public, which blocks other devices. Open Windows Settings › Network & internet › your Wi‑Fi or Ethernet, and set Network profile type to Private.") : null,
+    h("h2", {}, "This PC"),
+    h("div", { class: "list" },
+      h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "Name"), h("div", { class: "sub" }, state.agent.pcName))),
+      h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "Network address"),
+        h("div", { class: "sub" }, (state.agent.addresses || []).map(a => a.address + " (" + a.iface + ")").join(", ") || "Not connected"))),
+      profiles ? h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "Network type"), h("div", { class: "sub" }, profiles))) : null,
+      h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "Security fingerprint"),
+        h("div", { class: "sub" }, "Macs pairing with the PrinterShare app check this."), h("div", { class: "fp" }, state.agent.fingerprint)))),
+    h("h2", {}, "Troubleshooting"),
+    h("div", { class: "list" },
+      h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "Data folder"), h("div", { class: "sub" }, "Settings, logs and print history.")),
+        h("button", { class: "btn", type: "button", onclick: () => act("open-data-folder", {}) }, "Open folder")),
+      h("div", { class: "setting" }, h("div", {}, h("div", { class: "title" }, "New security certificate"),
+        h("div", { class: "sub" }, "Only if asked to. Paired Macs will need to pair again.")),
+        h("button", { class: "btn danger", type: "button", onclick: () => { if (confirm("Create a new certificate? Every paired Mac will have to pair again.")) act("certificate/regenerate", {}, () => toast("New certificate created")); } }, "Create new"))),
+    // Load the log only when it's opened (a redraw of an already-open <details> fires "toggle" again).
+    h("details", { ontoggle: async e => {
+        if (e.target.open && logLines === null) { logLines = (await api("log")).lines; render(); }
+        else if (!e.target.open && logLines !== null) { logLines = null; }
+      }, open: logLines !== null },
+      h("summary", {}, "Log"),
+      logLines ? [
+        h("div", { class: "log-tools" }, h("button", { class: "btn danger", type: "button", disabled: logLines.length === 0,
+          onclick: () => { if (confirm("Clear the log? This deletes PrinterShare's log files on this PC. Print history in Activity isn't affected.")) act("log/clear", {}, r => { logLines = r.lines; toast("Log cleared"); }); } }, "Clear log")),
+        h("pre", { class: "log" }, logLines.length ? logLines.join("\n") : "The log is empty.")]
+      : h("p", { class: "muted" }, "Loading…")),
+    h("p", { class: "small muted", style: "margin-top:24px" }, "PrinterShare Agent " + (state.agent.version || "")));
+}
+
+// ---------- shell ----------
+function when(iso) {
+  const d = new Date(iso), diff = (Date.now() - d) / 1000;
+  if (diff < 60) return "just now";
+  if (diff < 3600) return Math.floor(diff / 60) + " min ago";
+  if (d.toDateString() === new Date().toDateString()) return "today at " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleDateString([], { day: "numeric", month: "short" }) + " at " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function go(v) { view = v; logLines = null; render(); document.getElementById("main").focus({ preventScroll: true }); document.getElementById("main").scrollTop = 0; }
+
+const VIEWS = { home: viewHome, printers: viewPrinters, devices: viewDevices, activity: viewActivity, settings: viewSettings };
+
+function render() {
+  const main = document.getElementById("main");
+  if (!state) return;
+  // Don't rebuild while the person is typing or interacting with a control.
+  const keep = main.scrollTop;
+  main.replaceChildren(VIEWS[view]());
+  main.scrollTop = keep;
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", b.dataset.view === view ? "page" : "false");
+  railStatus();
+  firstPaint = false;
+}
+
+for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => go(b.dataset.view));
+
+async function poll() {
+  try {
+    const next = await api("state");
+    const changed = JSON.stringify(next) !== JSON.stringify(state);
+    state = next;
+    if (changed && !busy) render(); // unchanged: leave the page alone so focus and selection stay put
+  }
+  catch (e) {
+    document.getElementById("railDot").className = "dot bad";
+    document.getElementById("railText").textContent = "Not connected";
+    if (!state) document.getElementById("main").replaceChildren(h("div", { class: "view" }, h("h1", {}, "Can't reach PrinterShare"), h("p", { class: "lede" }, e.message)));
+  }
+}
+poll();
+setInterval(() => { if (!document.hidden && !document.activeElement?.matches("input[type=text]")) poll(); }, 2500);
+setInterval(() => { if (view === "devices" && state?.pairing) render(); }, 1000);
+</script>
+</body>
+</html>

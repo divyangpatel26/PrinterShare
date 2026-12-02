@@ -13,6 +13,8 @@ internal static class Program
             return 1;
         }
         ApplicationConfiguration.Initialize();
+        LegacyInstall.CleanUp();          // old per-user copy, if this user still has one
+        StartupRegistration.RepairPath(); // sign-in start points at this copy
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Util.AgentLog.Error("UI exception: " + e.Exception);
         Application.Run(new TrayContext(startMinimized: args.Contains("--minimized")));

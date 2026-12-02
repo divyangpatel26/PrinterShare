@@ -26,6 +26,8 @@ AgentLog.LineWritten += Console.WriteLine;
 await host.StartAsync(IPAddress.Any);
 if (host.State != AgentRunState.Running) { Console.Error.WriteLine("Failed: " + host.StateDetail); return 1; }
 
+await host.StartAdminAsync(new PrinterShare.Agent.Admin.NoDesktopIntegration());
+Console.WriteLine($"Agent window: {host.AdminUrl}");
 Console.WriteLine($"Data dir:     {data}");
 Console.WriteLine($"Mock output:  {output}");
 Console.WriteLine($"Port:         {host.Settings.Current.Port}");

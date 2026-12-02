@@ -2,7 +2,7 @@
 
 Print PDFs from a MacBook to a printer attached to a Windows PC (USB is fine; the printer needs no Wi‑Fi or AirPrint), over your home network. No cloud, no account, no port forwarding.
 
-- **Windows agent** — a tray app (C#/.NET 10) that runs as you, lists your printer queues, lets you share specific ones, pairs Macs, receives PDFs over HTTPS, renders pages with PDFium and prints through the existing Windows driver.
+- **Windows agent** — a tray app (C#/.NET 10) with a colourful, simple window (status, printers, device setup with QR codes, activity, settings, shown through Edge WebView2). It runs as you, lists your printer queues, lets you share specific ones, pairs Macs, receives PDFs over HTTPS, renders pages with PDFium and prints through the existing Windows driver.
 - **AirPrint / Bonjour** — the agent announces shared printers on the local network, so they appear in macOS **Add Printer** and in the **Print** screen of iPhones and iPads, like any AirPrint printer (switchable on the PC).
 - **Mac app (optional)** — a small menu‑bar bridge: connect to the PC once (pairing code + fingerprint check) and it adds the PC's printer to macOS and keeps it in sync. You then print from the normal Print dialog of any app (Preview, Safari, Word…). The app itself doesn't print documents.
 
@@ -36,7 +36,13 @@ Package (on Windows in PowerShell, or with `pwsh`/`dotnet` on macOS — cross‑
 dotnet publish src/PrinterShare.Agent.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ../artifacts/win-x64
 ```
 - Use `-r win-arm64` for ARM PCs. `windows/publish.ps1 [-Rid win-arm64] [-FrameworkDependent]` wraps this; framework‑dependent output is small but needs the **.NET Desktop Runtime 10** on the PC.
-- To build the per-user x64 installer after publishing, run `makensis setup.nsi` from `windows/` with NSIS 3 installed. Setup is written to `artifacts/win-x64/PrinterShareAgent-Setup.exe`. Quit any running agent before installing.
+- **Installer** (NSIS 3): after publishing, from `windows/` run `makensis setup.nsi` (on macOS/Linux: `LC_ALL=en_US.UTF-8 makensis setup.nsi`; without a UTF‑8 locale Homebrew's makensis crashes with `std::bad_alloc`). Output: `artifacts/win-x64/PrinterShareAgent-Setup.exe`.
+  - Per‑machine install, asks for administrator rights, default folder `C:\Program Files\PrinterShare Agent` (`$PROGRAMFILES64`, so it follows the PC's actual Program Files location).
+  - Wizard: Welcome (logo) › folder › **Create a desktop shortcut** (checked on a fresh install; upgrades keep your previous choice) › install › Finish with *Start PrinterShare Agent* (started as the signed‑in user, not elevated).
+  - Start‑menu shortcut for all users; desktop shortcut on the shared (Public) desktop; both use the app logo. Apps & features entry with version, publisher and icon.
+  - Adds the Windows Firewall rules (TCP 47631, 47632 + 631, UDP 5353; Private networks, local subnet only) for the installed exe, and removes them on uninstall.
+  - Upgrades from the old per‑user installer: same uninstall identity; setup removes the old copy in `%LOCALAPPDATA%\Programs\PrinterShare Agent`, its Start‑menu shortcut and Apps entry, and moves *Start at sign‑in* to the new path. For other Windows accounts that had their own copy, the app does the same the first time they start it. Settings, paired devices and history (`%LOCALAPPDATA%\PrinterShare`) are kept.
+  - Logo assets live in `windows/assets/` (`PrinterShare.ico`, `installer-welcome.bmp`, `installer-header.bmp`, `logo.svg`, `logo-512.png`); regenerate with `dotnet run --project tools/BrandAssets -- assets` from `windows/`.
 - Portable output: `artifacts/win-x64/PrinterShareAgent.exe` (single file, ~245 MB self‑contained). Copy it to the PC.
 - Optional signing to avoid SmartScreen warnings: `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a PrinterShareAgent.exe` with a code‑signing certificate.
 - Run the agent without a printer (any OS) for development: `dotnet run --project src/PrinterShare.Agent.DevHost -- --share-all --pair` (mock printers write PNGs instead of printing).

@@ -26,6 +26,9 @@ public sealed class AgentSettings
     /// looks for <c>ipp://PC/ipp/print</c>. 0 = off. Skipped automatically if another program already uses it.</summary>
     public int StandardIppPort { get; set; } = 631;
 
+    /// <summary>Loopback-only port for the agent's own window (127.0.0.1). 0 = pick a free one.</summary>
+    public int AdminPort { get; set; } = ApiJson.DefaultPort + 3;
+
     public int MaxUploadMegabytes { get; set; } = 100;
     public int MaxPages { get; set; } = 500;
     public int MaxQueuedJobs { get; set; } = 20;
