@@ -17,7 +17,7 @@ The Mac pairs once with a 6‑digit code shown on the PC after you compare the a
 | | Version used here | Notes |
 |---|---|---|
 | Windows | Windows 10 1809+ / 11, x64 or ARM64 | printer driver installed and test page OK |
-| .NET SDK (to build the agent) | **10.0.404** (.NET 10 LTS) | Windows or macOS; self‑contained builds need no runtime on the PC |
+| .NET SDK (to build the agent) | **10.0.404** (.NET 10 LTS) | Windows or macOS; self‑contained builds need no runtime on the PC. On a Mac without it: `curl -sSL https://dot.net/v1/dotnet-install.sh \| bash -s -- --channel 10.0` (installs to `~/.dotnet`, no admin), then `export PATH="$HOME/.dotnet:$PATH"` |
 | macOS (to run the app) | 14 Sonoma or later | tested on macOS 27.2 |
 | Xcode (to build the Mac app) | **Xcode 27.2**, Swift 6.4 | command‑line tools are enough; no Xcode project needed |
 

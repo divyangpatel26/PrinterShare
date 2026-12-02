@@ -4,6 +4,9 @@
     <Project Path="src/PrinterShare.Agent.DevHost/PrinterShare.Agent.DevHost.csproj" />
     <Project Path="src/PrinterShare.Agent.Windows/PrinterShare.Agent.Windows.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/BrandAssets/BrandAssets.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PrinterShare.Agent.Tests/PrinterShare.Agent.Tests.csproj" />
   </Folder>
