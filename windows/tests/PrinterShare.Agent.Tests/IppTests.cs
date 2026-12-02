@@ -171,7 +171,7 @@ public class IppIntegrationTests
         var (a, key) = await StartAsync();
         await using var _ = a;
         var basic = a.PrinterId(MockPrintBackend.Basic);
-        var badFormat = await SendAsync(a, basic, key, Request(IppOp.ValidateJob, op => op.Add("document-format", IppValue.Mime("image/jpeg"))));
+        var badFormat = await SendAsync(a, basic, key, Request(IppOp.ValidateJob, op => op.Add("document-format", IppValue.Mime("application/postscript"))));
         Assert.Equal(IppStatus.DocumentFormatNotSupported, badFormat.Code);
         var duplex = await SendAsync(a, basic, key, Request(IppOp.ValidateJob, opAttrs: null, jobAttrs: j => j.Add("sides", IppValue.Keyword("two-sided-long-edge"))));
         Assert.Equal(IppStatus.OkIgnoredOrSubstituted, duplex.Code);
@@ -463,5 +463,74 @@ public class IPhoneSetupTests
             [new PrinterSummary("p_1", "A&B", true, PrinterStatus.Ready, null)]);
         System.Xml.Linq.XDocument.Parse(xml); // well-formed
         Assert.Contains("PC &lt;&amp;&gt;", xml);
+    }
+}
+
+/// <summary>Android, Windows and ChromeOS clients: PWG Raster / JPEG documents and the standard ipp://PC/ipp/print address.</summary>
+public class AnyDeviceTests
+{
+    [Theory]
+    [InlineData("sample-6pages-srgb.pwg")]   // made by macOS's PWG raster filter, as Android/Windows/ChromeOS send
+    [InlineData("sample-6pages-sgray.pwg")]
+    public void Converts_pwg_raster(string fixture)
+    {
+        var path = TestPdf.Fixture(fixture);
+        Assert.Equal(DocumentKind.PwgRaster, UrfConverter.Detect(path));
+        var pdf = Path.Combine(Path.GetTempPath(), $"pwg-{Guid.NewGuid():N}.pdf");
+        Assert.Equal(6, UrfConverter.ConvertAnyToPdf(path, pdf, 500));
+        var info = PrinterShare.Agent.Pdf.PdfEngine.Inspect(pdf, 500);
+        Assert.True(info.Ok, info.Message);
+        Assert.Equal(612, info.PageSizesPt[0].Width, 0);
+        // Page 1's left border (36 pt in) is dark, the margin outside it is white.
+        using var bmp = PrinterShare.Agent.Pdf.PdfEngine.RenderPage(pdf, 0, 612, 792, false, false);
+        Assert.True(Enumerable.Range(200, 400).Count(y => Enumerable.Range(33, 6).Any(x => bmp.GetPixel(x, y).Red < 100)) > 350);
+        Assert.True(Enumerable.Range(200, 400).All(y => bmp.GetPixel(10, y).Red > 200));
+        if (fixture.Contains("srgb"))
+        {
+            // Red top-left marker survives in colour.
+            var red = Enumerable.Range(40, 40).SelectMany(x => Enumerable.Range(40, 40).Select(y => bmp.GetPixel(x, y)))
+                .Count(c => c.Red > 180 && c.Green < 90 && c.Blue < 90);
+            Assert.True(red > 100, $"red marker missing ({red})");
+        }
+    }
+
+    [Fact]
+    public void Converts_photos()
+    {
+        var path = TestPdf.Fixture("photo.jpg");
+        Assert.Equal(DocumentKind.Jpeg, UrfConverter.Detect(path));
+        var pdf = Path.Combine(Path.GetTempPath(), $"jpg-{Guid.NewGuid():N}.pdf");
+        Assert.Equal(1, UrfConverter.ConvertAnyToPdf(path, pdf, 500));
+        Assert.True(PrinterShare.Agent.Pdf.PdfEngine.Inspect(pdf, 500).Ok);
+        Assert.Throws<UrfConverter.UrfException>(() => UrfConverter.ConvertAnyToPdf(TestPdf.Fixture("encrypted.pdf"), pdf, 500));
+    }
+
+    [Fact]
+    public async Task Standard_ipp_address_prints_pwg_to_the_default_printer()
+    {
+        await using var a = await TestAgent.StartAsync();
+        Assert.True(a.Host.StandardIppActive);
+        var c = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{a.Host.Settings.Current.StandardIppPort}/") };
+        var m = new IppMessage { Code = IppOp.PrintJob, RequestId = 9 };
+        m.AddGroup(IppTag.OperationGroup).Add("document-format", IppValue.Mime("image/pwg-raster")).Add("job-name", IppValue.NameV("From Android"));
+        var content = new ByteArrayContent(m.Encode().Concat(File.ReadAllBytes(TestPdf.Fixture("sample-6pages-srgb.pwg"))).ToArray());
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/ipp");
+        var resp = await IppMessage.ReadAsync(await (await c.PostAsync("ipp/print", content)).Content.ReadAsStreamAsync(), CancellationToken.None);
+        Assert.Equal(IppStatus.Ok, resp.Code);
+        var job = a.Host.Jobs.AllJobs.Single();
+        Assert.Equal(MockPrintBackend.Laser, job.QueueName); // the Windows default printer among the shared ones
+        Assert.Equal(6, job.Pages.Count);
+        Assert.Equal("From Android", job.Options.FileName);
+
+        var attrs = new IppMessage { Code = IppOp.GetPrinterAttributes, RequestId = 10 };
+        attrs.AddGroup(IppTag.OperationGroup);
+        var ac = new ByteArrayContent(attrs.Encode());
+        ac.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/ipp");
+        var p = (await IppMessage.ReadAsync(await (await c.PostAsync("ipp/print", ac)).Content.ReadAsStreamAsync(), CancellationToken.None)).Group(IppTag.PrinterGroup)!;
+        Assert.Contains("image/pwg-raster", p.Get("document-format-supported")!.Values.Select(v => v.AsString));
+        Assert.Equal(MockPrintBackend.Laser, p.Get("printer-dns-sd-name")!.First!.AsString);
+        Assert.Equal(MockPrintBackend.Laser, p.Get("printer-info")!.First!.AsString);
+        Assert.Contains("ipp-everywhere", p.Get("ipp-features-supported")!.Values.Select(v => v.AsString));
+        Assert.NotNull(p.Get("pwg-raster-document-resolution-supported"));
     }
 }

@@ -2,7 +2,10 @@ using PrinterShare.Agent.Api;
 
 namespace PrinterShare.Agent.Printing;
 
-public sealed record InstalledPrinter(string QueueName, bool IsDefault);
+public sealed record InstalledPrinter(string QueueName, bool IsDefault, string? DriverDisplayName = null)
+{
+    public string DisplayName => string.IsNullOrWhiteSpace(DriverDisplayName) ? QueueName : DriverDisplayName;
+}
 
 public sealed record QueueStatus(PrinterStatus Status, string? Detail);
 

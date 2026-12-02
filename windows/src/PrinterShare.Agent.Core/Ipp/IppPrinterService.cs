@@ -25,6 +25,10 @@ public sealed class IppPrinterService(
     private static readonly Stopwatch UpTime = Stopwatch.StartNew();
     private const int MarginHundredthsMm = 423; // 1/6 inch; the agent also fits pages into the driver's printable area
 
+    /// <summary>What phones, tablets and computers may send; everything is converted to PDF on arrival.</summary>
+    public static readonly string[] SupportedFormats =
+        ["application/pdf", "image/pwg-raster", "image/urf", "image/jpeg", "image/png", "application/octet-stream"];
+
     private static readonly short[] Operations =
     [
         IppOp.PrintJob, IppOp.ValidateJob, IppOp.CreateJob, IppOp.SendDocument, IppOp.CancelJob, IppOp.GetJobAttributes,
@@ -78,9 +82,12 @@ public sealed class IppPrinterService(
             resp = IppMessage.ResponseTo(req, IppStatus.InternalError, "The PrinterShare agent hit an unexpected error. See its log on the PC.");
         }
 
+        // Exact Content-Length (no chunked encoding): some phone print services are strict HTTP/1.1 clients.
+        var bytes = resp.Encode();
         http.Response.StatusCode = 200;
         http.Response.ContentType = "application/ipp";
-        await http.Response.Body.WriteAsync(resp.Encode(), ct);
+        http.Response.ContentLength = bytes.Length;
+        await http.Response.Body.WriteAsync(bytes, ct);
     }
 
     private async Task<IppMessage> DispatchAsync(HttpContext http, IppMessage req, string printerId, string? key, CancellationToken ct)
@@ -110,14 +117,14 @@ public sealed class IppPrinterService(
                     "This Mac is not paired with the PC anymore. Pair again in the PrinterShare app, then re-add the printer.");
         }
 
-        string queue;
-        try { queue = printers.ResolveQueue(printerId); }
+        InstalledPrinter printer;
+        try { printer = printers.ResolvePrinter(printerId); }
         catch (ApiException ex) { return IppMessage.ResponseTo(req, IppStatus.NotFound, ex.Message); }
 
         var printerUri = $"{(http.Request.IsHttps ? "ipps" : "ipp")}://{http.Request.Host}{http.Request.Path}{http.Request.QueryString}";
         return req.Code switch
         {
-            IppOp.GetPrinterAttributes => PrinterAttributes(req, printerId, queue, printerUri, client, http.Request.Query["media"].ToString()),
+            IppOp.GetPrinterAttributes => PrinterAttributes(req, printerId, printer, printerUri, client, http.Request.Query["media"].ToString()),
             IppOp.ValidateJob => ValidateJob(req, printerId),
             IppOp.PrintJob => await PrintJobAsync(http, req, printerId, printerUri, client, ct),
             IppOp.CreateJob => CreateJob(req, printerId, printerUri, client),
@@ -132,9 +139,11 @@ public sealed class IppPrinterService(
 
     // ------------------------------------------------------------------ printer
 
-    private IppMessage PrinterAttributes(IppMessage req, string printerId, string queue, string printerUri, PairedClient client, string? basicMedia)
+    private IppMessage PrinterAttributes(IppMessage req, string printerId, InstalledPrinter printer, string printerUri, PairedClient client, string? basicMedia)
     {
         var caps = printers.GetCapabilities(printerId);
+        var queue = printer.QueueName;
+        var displayName = printer.DisplayName;
         var status = SafeStatus(queue);
         var resp = IppMessage.ResponseTo(req, IppStatus.Ok);
         var g = resp.AddGroup(IppTag.PrinterGroup);
@@ -165,11 +174,12 @@ public sealed class IppPrinterService(
         g.Add("printer-uri-supported", IppValue.UriV(printerUri))
          .Add("uri-security-supported", IppValue.Keyword(printerUri.StartsWith("ipps:") ? "tls" : "none"))
          .Add("uri-authentication-supported", IppValue.Keyword("none"))
-         .Add("printer-name", IppValue.NameV(Truncate(queue, 127)))
-         .Add("printer-info", IppValue.TextV(Truncate($"{queue} on {agentName}", 127)))
-         .Add("printer-make-and-model", IppValue.TextV(Truncate($"PrinterShare {queue}", 127)))
+         .Add("printer-name", IppValue.NameV(Truncate(displayName, 127)))
+         .Add("printer-dns-sd-name", IppValue.NameV(Truncate(displayName, 127)))
+         .Add("printer-info", IppValue.TextV(Truncate(displayName, 127)))
+         .Add("printer-make-and-model", IppValue.TextV(Truncate(displayName, 127)))
          .Add("printer-location", IppValue.TextV(Truncate(agentName, 127)))
-         .Add("printer-device-id", IppValue.TextV(Truncate($"MFG:PrinterShare;MDL:{queue};CMD:PDF;", 1023)))
+         .Add("printer-device-id", IppValue.TextV(Truncate($"MFG:PrinterShare;MDL:{displayName};CMD:PDF;", 1023)))
          .Add("printer-more-info", IppValue.UriV(printerUri.Replace("ipps://", "https://")))
          .Add("media-size-supported", media.Select(m => IppValue.Collection(
              new IppAttribute("x-dimension", IppValue.Int(PwgMedia.Hundredths(m.WidthMm))),
@@ -188,7 +198,13 @@ public sealed class IppPrinterService(
          .Add("generated-natural-language-supported", new IppValue(IppTag.NaturalLanguage, "en"))
          .Add("ipp-versions-supported", IppValue.Keyword("1.1"), IppValue.Keyword("2.0"))
          .Add("document-format-default", IppValue.Mime("application/pdf"))
-         .Add("document-format-supported", IppValue.Mime("application/pdf"), IppValue.Mime("image/urf"))
+         .Add("document-format-supported", SupportedFormats.Select(IppValue.Mime))
+         // PWG Raster (Android, Windows, Chromebook) — rendered by the client at 300 dpi.
+         .Add("pwg-raster-document-resolution-supported", new IppValue(IppTag.Resolution, new IppResolution(300, 300, 3)))
+         .Add("pwg-raster-document-type-supported", (caps.SupportsColor ? new[] { "sgray_8", "srgb_8" } : ["sgray_8"]).Select(IppValue.Keyword))
+         .Add("pwg-raster-document-sheet-back", IppValue.Keyword("normal"))
+         .Add("print-scaling-default", IppValue.Keyword("auto"))
+         .Add("print-scaling-supported", IppValue.Keyword("auto"), IppValue.Keyword("fit"))
          // Apple Raster capabilities (needed for macOS to offer the "AirPrint" driver); PDF stays the preferred format.
          .Add("urf-supported", UrfSupported(caps).Split(',').Select(IppValue.Keyword))
          .Add("pdl-override-supported", IppValue.Keyword("attempted"))
@@ -228,7 +244,7 @@ public sealed class IppPrinterService(
          .Add("media-type-supported", IppValue.Keyword("stationery"))
          .Add("media-type-default", IppValue.Keyword("stationery"))
          .Add("job-creation-attributes-supported", new[] { "copies", "media", "media-col", "sides", "print-color-mode", "orientation-requested" }.Select(IppValue.Keyword))
-         .Add("ipp-features-supported", IppValue.Keyword("airprint-1.4"))
+         .Add("ipp-features-supported", IppValue.Keyword("airprint-1.4"), IppValue.Keyword("ipp-everywhere"))
          .Add("printer-kind", IppValue.Keyword("document"))
          .Add("multiple-operation-time-out", IppValue.Int(600))
          .Add("which-jobs-supported", new[] { "completed", "not-completed", "all" }.Select(IppValue.Keyword));
@@ -264,10 +280,10 @@ public sealed class IppPrinterService(
         status = IppStatus.Ok;
         message = null;
         var format = req.Find(IppTag.OperationGroup, "document-format")?.First?.AsString;
-        if (format is not null && format is not ("application/pdf" or "application/octet-stream" or "image/urf"))
+        if (format is not null && !SupportedFormats.Contains(format))
         {
             status = IppStatus.DocumentFormatNotSupported;
-            message = $"Document format {format} is not supported; send PDF or Apple Raster.";
+            message = $"Document format {format} is not supported; send PDF, PWG/Apple raster, JPEG or PNG.";
             return null;
         }
 
@@ -330,7 +346,7 @@ public sealed class IppPrinterService(
             PageRange = string.IsNullOrEmpty(pageRange) ? null : pageRange,
             // macOS already lays pages out for the chosen orientation; rotate per page to fit the paper.
             Orientation = Orientation.Auto,
-            FileName = string.IsNullOrWhiteSpace(jobName) ? "Mac print job" : Truncate(jobName, 80),
+            FileName = string.IsNullOrWhiteSpace(jobName) ? "Print job" : Truncate(jobName, 80),
         };
     }
 
@@ -369,10 +385,11 @@ public sealed class IppPrinterService(
                 }
             }
             var hash = Convert.ToHexStringLower(sha.GetHashAndReset());
-            if (UrfConverter.LooksLikeUrf(tmp))
+            var kind = UrfConverter.Detect(tmp);
+            if (kind is DocumentKind.AppleRaster or DocumentKind.PwgRaster or DocumentKind.Jpeg or DocumentKind.Png)
             {
                 var pdf = jobs.NewSpoolPath();
-                try { UrfConverter.ConvertToPdf(tmp, pdf, settings.Current.MaxPages); }
+                try { UrfConverter.ConvertAnyToPdf(tmp, pdf, settings.Current.MaxPages); }
                 catch (UrfConverter.UrfException ex)
                 {
                     try { File.Delete(pdf); } catch { }
@@ -423,8 +440,8 @@ public sealed class IppPrinterService(
         if (id is null || !_pending.TryRemove((client.ClientId, id.Value), out var pending))
             return IppMessage.ResponseTo(req, IppStatus.NotFound, "No job is waiting for a document with that id.");
         var format = req.Find(IppTag.OperationGroup, "document-format")?.First?.AsString;
-        if (format is not null && format is not ("application/pdf" or "application/octet-stream" or "image/urf"))
-            return IppMessage.ResponseTo(req, IppStatus.DocumentFormatNotSupported, $"Document format {format} is not supported; send PDF or Apple Raster.");
+        if (format is not null && !SupportedFormats.Contains(format))
+            return IppMessage.ResponseTo(req, IppStatus.DocumentFormatNotSupported, $"Document format {format} is not supported; send PDF, PWG/Apple raster, JPEG or PNG.");
         if (req.Find(IppTag.OperationGroup, "last-document")?.First?.Value is false)
             AgentLog.Warn($"IPP job {id} sent a non-final document; multi-document jobs are printed as one document.");
         return await ReceiveDocumentAsync(http, req, pending.Options, pending.Queue, client, id.Value, printerUri, IppStatus.Ok, null, ct);

@@ -4,10 +4,12 @@
 
 | Check | How | Result |
 |---|---|---|
-| Agent core + HTTPS API + IPP + Bonjour/URF + AirPrint: 74 xUnit tests | `dotnet test --project windows/tests/PrinterShare.Agent.Tests` | **74/74 passed** |
+| Agent core + HTTPS API + IPP + Bonjour + AirPrint + PWG/JPEG: 80 xUnit tests | `dotnet test --project windows/tests/PrinterShare.Agent.Tests` | **80/80 passed** |
 | **iPhone (AirPrint)** | iOS 27.2 Simulator on this Mac, dev host with mock printers: Safari → Share → Print → Printer list showed all 3 printers with the PC name; options (colour, double‑sided, US Letter) read from the agent; **Print** delivered a PDF job that the agent rendered correctly | **passed** (simulator, not a physical iPhone) |
 | **iPhone across two networks** (iPhone on 192.168.0.x, real PC on 192.168.1.x) | announcing the PC's printer on the phone's network made iOS (Simulator) list *HP Smart Tank 500 series* and read its options from the real PC — proves the phone can talk to the PC directly across the networks | **passed**; no page printed on the real HP |
 | iPhone setup page / AirPrint profile from the agent | Simulator Safari opened `http://<agent>:47632/iphone`, page rendered, profile download prompt appeared; unit tests check the profile (address, port, printer paths, stable UUIDs, XML escaping, off‑switch) | page + download **passed**; **installing the profile on a real iPhone not verified** (the Simulator doesn't support AirPrint profiles) |
+| **Android / Windows / ChromeOS formats & address** | `ipp://<agent>:<port>/ipp/print` with Apple's `ipptool`: Get-Printer-Attributes; Print-Job with **real PWG Raster** made by macOS's raster filter (sRGB and sGray, 6 pages) and a JPEG; generic IPP Everywhere client (`lpadmin -m everywhere` on that address) + print; 80 xUnit tests incl. PWG/JPEG conversion | **passed** |
+| Android phone / Windows laptop themselves | — | **not tested** (no Android device/emulator or Windows machine here); they use the same IPP Everywhere path verified above |
 | Bonjour discovery on macOS | dev host on this Mac; `dns-sd -B/-L/-G`, `lpinfo --include-schemes dnssd`, temporary `lpadmin -v dnssd://… -m everywhere` printer, `lp` print, printer removed | listed, resolved, added and printed (PDF arrived unchanged) without pairing |
 | Windows tray app compiles | `dotnet build windows/src/PrinterShare.Agent.Windows` (cross-targeted from macOS) | builds, 0 warnings |
 | Windows single-file publish | `dotnet publish … -r win-x64 --self-contained` | produced `PrinterShareAgent.exe` (~245 MB) |
@@ -39,10 +41,10 @@
 The Windows tray app and `WindowsPrintBackend` (GDI printing, System.Printing status, DPAPI, firewall helper, sign‑in registration) were compiled but **never executed** — there is no Windows machine in this environment. I also couldn't drive the Mac app's UI with automation (only confirmed it launches), so the setup window and pairing sheet need a manual pass. The Mac app is now a bridge only (setup + status); its printer-sync code calls the same `SystemPrinters` functions that the system-print end‑to‑end test exercises.
 
 ### Manual test plan (≈20 minutes)
-1. **Agent starts** — run `PrinterShareAgent.exe`. Status tab shows *Running*, your IP, port 47631, a fingerprint. Log tab shows `API listening on 0.0.0.0:47631`.
+1. **Agent starts** — run `PrinterShareAgent.exe`. The header shows *Running*. The Macs tab shows the PC address and port. Settings shows the certificate fingerprint. Log tab shows `API listening on 0.0.0.0:47631`.
 2. **Printers** — your printer is listed with a sensible status; tick it.
 3. **Firewall** — click *Add firewall rule (admin)…*; verify with `Get-NetFirewallRule -DisplayName "PrinterShare Agent (TCP 47631)"`. Network profile shows *Private*.
-3b. **Add Printer (Bonjour)** — on the Mac: System Settings > Printers & Scanners > Add Printer. Your printer should be listed as “… @ <PC name>”; *Use* should say Secure AirPrint/AirPrint. Add it and print the sample from Preview. Then untick *Show ticked printers on this network* on the PC: printing from that Mac printer now fails with “not authorized”, and the printer disappears from the Add list.
+3b. **Add Printer (Bonjour)** — on the Mac: System Settings > Printers & Scanners > Add Printer. Your printer should be listed by its Windows printer name; *Use* should say Secure AirPrint/AirPrint. Add it and print the sample from Preview. Then untick *Show ticked printers on this network* on the PC: printing from that Mac printer now fails with “not authorized”, and the printer disappears from the Add list.
 4. **Connect** — follow SETUP.md §6. Check the PC's Macs tab lists the Mac and the Mac window shows your printer as *In Print dialog*. Try a wrong code once → "That code is wrong or expired".
 5. **Physical test print (page order + layout)** — open `samples/printer-share-test.pdf` in Preview, ⌘P, choose your PrinterShare printer, all pages, one‑sided. Expect 6 sheets:
    - Sheets come out as pages **1, 2, 3, 4, 5, 6** (big grey number bottom‑right of each page).
@@ -56,7 +58,7 @@ The Windows tray app and `WindowsPrintBackend` (GDI printing, System.Printing st
 11. **Agent restart** — quit the agent from the tray while a job waits (printer off makes this easy), restart it → the job prints once. Kill `PrinterShareAgent.exe` in Task Manager *during* "Sending to Windows" of a long job → the PC's Jobs tab shows *OutcomeUnknown*; nothing is reprinted automatically.
 12. **Sync** — untick the printer on the PC, open PrinterShare on the Mac → it disappears from Printers & Scanners; tick it again → it comes back.
 13. **Revocation** — remove the Mac on the PC → printing fails with "not authorized" and the Mac window shows *Not paired*; Re‑pair works with a new code and printing works again.
-14. **Certificate change** — Status tab → *Regenerate certificate…* → Mac shows the certificate‑changed notice; Re‑pair shows the new fingerprint and a warning that it differs.
+14. **Certificate change** — Settings → *Regenerate certificate…* → Mac shows the certificate‑changed notice; Re‑pair shows the new fingerprint and a warning that it differs.
 15. **IP change** — change the PC's IP → Mac shows *Not reachable* → ⋯ > Edit Address… → printing works again without re‑adding the printer.
 16. **Launch at sign‑in** — sign out/in on the PC; the tray icon returns and the Mac can print without touching the PC.
 17. **Logs** — open `%LOCALAPPDATA%\PrinterShare\logs` and confirm no file contents, tokens or pairing codes appear.

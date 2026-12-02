@@ -22,6 +22,10 @@ public sealed class AgentSettings
     /// printer path, only to local addresses, only while NetworkDiscovery is on.</summary>
     public int AirPrintPort { get; set; } = ApiJson.DefaultPort + 1;
 
+    /// <summary>Standard IPP port (631) where "add printer by IP address" on Android, Windows, macOS and ChromeOS
+    /// looks for <c>ipp://PC/ipp/print</c>. 0 = off. Skipped automatically if another program already uses it.</summary>
+    public int StandardIppPort { get; set; } = 631;
+
     public int MaxUploadMegabytes { get; set; } = 100;
     public int MaxPages { get; set; } = 500;
     public int MaxQueuedJobs { get; set; } = 20;
@@ -65,6 +69,7 @@ public sealed class SettingsStore
     {
         if (s.Port is < 1024 or > 65535) s.Port = ApiJson.DefaultPort;
         if (s.AirPrintPort is < 1024 or > 65535 || s.AirPrintPort == s.Port) s.AirPrintPort = s.Port + 1;
+        if (s.StandardIppPort is < 0 or > 65535 || s.StandardIppPort == s.Port || s.StandardIppPort == s.AirPrintPort) s.StandardIppPort = 0;
         s.MaxUploadMegabytes = Math.Clamp(s.MaxUploadMegabytes, 1, 2048);
         s.MaxPages = Math.Clamp(s.MaxPages, 1, 10_000);
         s.MaxQueuedJobs = Math.Clamp(s.MaxQueuedJobs, 1, 500);

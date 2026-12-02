@@ -26,7 +26,8 @@ public sealed class ApiServer : IAsyncDisposable
 
     public ApiServer(AgentContext ctx) => _ctx = ctx;
 
-    public async Task StartAsync(X509Certificate2 certificate, int port, IPAddress? bindAddress = null, int? plainIppPort = null)
+    public async Task StartAsync(X509Certificate2 certificate, int port, IPAddress? bindAddress = null, int? plainIppPort = null,
+        int? standardIppPort = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -43,6 +44,8 @@ public sealed class ApiServer : IAsyncDisposable
             });
             if (plainIppPort is int pp)
                 k.Listen(bindAddress ?? IPAddress.Any, pp, lo => lo.Protocols = HttpProtocols.Http1); // AirPrint (iPhone) only
+            if (standardIppPort is int sp)
+                k.Listen(bindAddress ?? IPAddress.Any, sp, lo => lo.Protocols = HttpProtocols.Http1); // ipp://PC/ipp/print
         });
 
         var app = builder.Build();
@@ -53,7 +56,7 @@ public sealed class ApiServer : IAsyncDisposable
     }
 
     private static readonly System.Text.RegularExpressions.Regex PlainAllowed =
-        new(@"^(/ipp/print/p_[0-9a-f]{16}|/iphone|/iphone/printershare\.mobileconfig)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new(@"^(/ipp/print|/ipp/print/p_[0-9a-f]{16}|/iphone|/setup|/iphone/printershare\.mobileconfig)$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private void Map(WebApplication app)
     {
@@ -176,7 +179,13 @@ public sealed class ApiServer : IAsyncDisposable
             _ctx.Ipp.HandleAsync(http, printerId, key));
         // iPhone/iPad setup page + AirPrint profile (for phones on another network than the PC; no Mac needed).
         app.MapGet(Ipp.IPhoneSetup.PagePath, (HttpContext http) => IPhone(http, profile: false));
+        app.MapGet(Ipp.IPhoneSetup.SetupPath, (HttpContext http) => IPhone(http, profile: false, detect: true));
         app.MapGet(Ipp.IPhoneSetup.ProfilePath, (HttpContext http) => IPhone(http, profile: true));
+
+        // Standard IPP Everywhere address "ipp://PC[:631]/ipp/print": the default shared printer. Used by "add printer
+        // by IP address" on Android, Windows, macOS and ChromeOS.
+        app.MapPost(Ipp.IppPrinterService.PathPrefix, (HttpContext http) =>
+            _ctx.Ipp.HandleAsync(http, _ctx.Printers.DefaultSharedId() ?? "p_0000000000000000", null));
 
         // Same printer, found via Bonjour on the local network (no pairing key); see AgentSettings.NetworkDiscovery.
         app.MapPost(Ipp.IppPrinterService.PathPrefix + "/{printerId}", (HttpContext http, string printerId) =>
@@ -186,7 +195,7 @@ public sealed class ApiServer : IAsyncDisposable
             Json(http, new ErrorResponse("not_found", "Unknown endpoint. This agent speaks API v1."), 404));
     }
 
-    private async Task IPhone(HttpContext http, bool profile)
+    private async Task IPhone(HttpContext http, bool profile, bool detect = false)
     {
         var s = _ctx.Settings.Current;
         http.Response.Headers.CacheControl = "no-store";
@@ -209,9 +218,15 @@ public sealed class ApiServer : IAsyncDisposable
         else
         {
             http.Response.ContentType = "text/html; charset=utf-8";
-            await http.Response.WriteAsync(Ipp.IPhoneSetup.PageHtml(s.AgentName, address, printers));
+            var android = detect && http.Request.Headers.UserAgent.ToString().Contains("Android", StringComparison.OrdinalIgnoreCase);
+            var ippPort = http.Connection.LocalPort == s.StandardIppPort || IsStandardIppActive() ? s.StandardIppPort : s.AirPrintPort;
+            await http.Response.WriteAsync(android
+                ? Ipp.IPhoneSetup.AndroidPageHtml(s.AgentName, address, ippPort, printers)
+                : Ipp.IPhoneSetup.PageHtml(s.AgentName, address, printers));
         }
     }
+
+    private bool IsStandardIppActive() => _ctx.StandardIppActive();
 
     private PairedClient Auth(HttpContext http)
     {
@@ -282,6 +297,7 @@ public sealed class AgentContext
     public required JobManager Jobs { get; init; }
     public required Func<string> CertificateFingerprint { get; init; }
     public required Ipp.IppPrinterService Ipp { get; init; }
+    public Func<bool> StandardIppActive { get; init; } = () => false;
 
     public AgentInfo Info()
     {

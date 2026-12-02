@@ -6,6 +6,8 @@ Print PDFs from a MacBook to a printer attached to a Windows PC (USB is fine; th
 - **AirPrint / Bonjour** — the agent announces shared printers on the local network, so they appear in macOS **Add Printer** and in the **Print** screen of iPhones and iPads, like any AirPrint printer (switchable on the PC).
 - **Mac app (optional)** — a small menu‑bar bridge: connect to the PC once (pairing code + fingerprint check) and it adds the PC's printer to macOS and keeps it in sync. You then print from the normal Print dialog of any app (Preview, Safari, Word…). The app itself doesn't print documents.
 
+**Works with:** Mac (Add Printer / Print dialog), iPhone & iPad (AirPrint), Android (built‑in Default Print Service), Windows 10/11 laptops and Chromebooks/Linux (IPP Everywhere at `ipp://<PC>/ipp/print`). The agent accepts PDF, PWG Raster, Apple Raster, JPEG and PNG and prints everything through the PC's existing Windows driver.
+
 Start here: **[docs/SETUP.md](docs/SETUP.md)** (step‑by‑step first run). Also: [architecture](docs/ARCHITECTURE.md) · [API v1](docs/API.md) · [testing & what was verified](docs/TESTING.md) · [roadmap incl. Mac Print dialog](docs/ROADMAP.md).
 
 ## How it works (short)
@@ -34,7 +36,8 @@ Package (on Windows in PowerShell, or with `pwsh`/`dotnet` on macOS — cross‑
 dotnet publish src/PrinterShare.Agent.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ../artifacts/win-x64
 ```
 - Use `-r win-arm64` for ARM PCs. `windows/publish.ps1 [-Rid win-arm64] [-FrameworkDependent]` wraps this; framework‑dependent output is small but needs the **.NET Desktop Runtime 10** on the PC.
-- Output: `artifacts/win-x64/PrinterShareAgent.exe` (single file, ~245 MB self‑contained). Copy it to the PC.
+- To build the per-user x64 installer after publishing, run `makensis setup.nsi` from `windows/` with NSIS 3 installed. Setup is written to `artifacts/win-x64/PrinterShareAgent-Setup.exe`. Quit any running agent before installing.
+- Portable output: `artifacts/win-x64/PrinterShareAgent.exe` (single file, ~245 MB self‑contained). Copy it to the PC.
 - Optional signing to avoid SmartScreen warnings: `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a PrinterShareAgent.exe` with a code‑signing certificate.
 - Run the agent without a printer (any OS) for development: `dotnet run --project src/PrinterShare.Agent.DevHost -- --share-all --pair` (mock printers write PNGs instead of printing).
 

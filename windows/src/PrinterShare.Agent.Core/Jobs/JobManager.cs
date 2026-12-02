@@ -240,7 +240,7 @@ public sealed partial class JobManager : IDisposable
         };
         if (!_store.TryAdd(record))
             throw new ApiException(409, "upload_in_progress", "This job id was just created by another request.");
-        AgentLog.Info($"Job {jobId} received from {clientId}{(ippJobId is null ? "" : " via macOS printing")}: {bytes} bytes, {pages.Count} page(s), queue '{queue}'");
+        AgentLog.Info($"Job {jobId} received from {clientId}{(ippJobId is null ? "" : " via IPP (phone, tablet or computer)")}: {bytes} bytes, {pages.Count} page(s), queue '{queue}'");
         _queue.Writer.TryWrite(record.Key);
         JobsChanged?.Invoke();
         return record;

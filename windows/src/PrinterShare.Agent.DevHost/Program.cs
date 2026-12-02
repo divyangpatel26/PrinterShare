@@ -18,6 +18,7 @@ var output = Path.Combine(data, "mock-printouts");
 var backend = new MockPrintBackend(output);
 await using var host = new AgentHost(backend, new PassThroughProtector(), new AgentPaths(data));
 if (int.TryParse(Arg("--port", ""), out var port)) host.Settings.Update(s => s.Port = port);
+if (int.TryParse(Arg("--ipp-port", ""), out var ippPort)) host.Settings.Update(s => s.StandardIppPort = ippPort);
 if (argsList.Contains("--share-all"))
     host.Settings.Update(s => s.SharedPrinters = backend.ListInstalledPrinters().Select(p => p.QueueName).ToList());
 AgentLog.LineWritten += Console.WriteLine;

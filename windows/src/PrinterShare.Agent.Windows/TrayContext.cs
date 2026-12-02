@@ -16,6 +16,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         _host = new AgentHost(new WindowsPrintBackend(), new DpapiProtector());
         _form = new MainForm(_host);
+        _ = _form.Handle; // Marshal host events to the UI thread even when starting in the tray.
         _form.FormClosing += (_, e) =>
         {
             if (_exiting || e.CloseReason == CloseReason.WindowsShutDown) return;
@@ -27,7 +28,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Open PrinterShare", null, (_, _) => ShowForm());
         menu.Items.Add("Pair a Mac…", null, (_, _) => { ShowForm(); _form.StartPairing(); });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Quit (Mac can't print until restarted)", null, async (_, _) => await ExitAsync());
+        menu.Items.Add("Quit PrinterShare", null, async (_, _) => await ExitAsync());
 
         _tray = new NotifyIcon
         {
@@ -44,7 +45,7 @@ internal sealed class TrayContext : ApplicationContext
 
         var firstRun = _host.Settings.Current.SharedPrinters.Count == 0;
         if (!startMinimized || firstRun) ShowForm();
-        else _tray.ShowBalloonTip(3000, "PrinterShare Agent", "Running in the background. Your Mac can print while this PC is awake.", ToolTipIcon.Info);
+        else _tray.ShowBalloonTip(3000, "PrinterShare Agent", "Running in the background. Shared printers are available while this PC is awake.", ToolTipIcon.Info);
     }
 
     private void UpdateTray()
@@ -112,7 +113,7 @@ internal static class ControlExtensions
     public static void BeginInvokeSafe(this Control c, Action a)
     {
         if (c.IsDisposed) return;
-        if (!c.IsHandleCreated) { a(); return; }
+        if (!c.IsHandleCreated) return;
         try { c.BeginInvoke(a); } catch (ObjectDisposedException) { } catch (InvalidOperationException) { }
     }
 }

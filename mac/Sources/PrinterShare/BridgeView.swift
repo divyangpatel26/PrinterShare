@@ -123,10 +123,6 @@ struct PCCard: View {
             if let msg = model.messages[pc.id] {
                 Text(msg).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if let relay = model.relayStatus[pc.id] {
-                Label(relay, systemImage: "iphone.gen3").font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .padding(16)
         .background(.background, in: RoundedRectangle(cornerRadius: 12))
@@ -155,25 +151,22 @@ struct PCCard: View {
 struct HowToPrint: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
-        Toggle("Show the PC's printers to iPhones and iPads on this Mac's Wi‑Fi (when the PC is on another network)", isOn: $model.relayEnabled)
-            .font(.callout)
-        LoginItemToggle()
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "info.circle").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("To print, open any document (Preview, Safari, Word…), press ⌘P and choose the printer marked “on \(model.pcs.first?.name ?? "your PC")”.")
-                Text("The PC must be awake with PrinterShare Agent running.").foregroundStyle(.secondary)
-                Button("Open Printers & Scanners") { model.openPrintersSettings() }.buttonStyle(.link)
+            LoginItemToggle()
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("To print, open any document (Preview, Safari, Word…), press ⌘P and choose the printer marked “on \(model.pcs.first?.name ?? "your PC")”.")
+                    Text("The PC must be awake with PrinterShare Agent running.").foregroundStyle(.secondary)
+                    Button("Open Printers & Scanners") { model.openPrintersSettings() }.buttonStyle(.link)
+                }
+                .font(.callout)
             }
-            .font(.callout)
-        }
         }
     }
 }
 
-/// "Open at Login" via SMAppService (macOS 13+), so the iPhone relay and printer sync run without remembering to start the app.
+/// "Open at Login" via SMAppService (macOS 13+), so printer sync runs without remembering to start the app.
 struct LoginItemToggle: View {
     @State private var enabled = SMAppService.mainApp.status == .enabled
     @State private var error: String?

@@ -15,6 +15,8 @@ namespace PrinterShare.Agent.Ipp;
 public static class IPhoneSetup
 {
     public const string PagePath = "/iphone";
+    /// <summary>What the PC's QR code opens: picks the right instructions for the phone that opened it.</summary>
+    public const string SetupPath = "/setup";
     public const string ProfilePath = "/iphone/printershare.mobileconfig";
 
     /// <summary>Address the phone used to reach this PC (that's the one it can reach later, too).</summary>
@@ -91,6 +93,45 @@ public static class IPhoneSetup
             </ol>
             <p class="muted">The PC must be on with PrinterShare Agent running. If the PC's IP address changes, open this page again and reinstall.
             To remove: Settings › General › VPN &amp; Device Management.</p>
+            </div></body></html>
+            """;
+    }
+
+    /// <summary>Android has no install-a-printer link, so this page walks through adding the printer by IP address.</summary>
+    public static string AndroidPageHtml(string pcName, string address, int ippPort, IReadOnlyList<PrinterSummary> printers)
+    {
+        var shown = ippPort == 631 ? address : $"{address}:{ippPort}";
+        var defaultName = printers.FirstOrDefault(p => p.IsDefault)?.Name ?? printers.FirstOrDefault()?.Name ?? "your printer";
+        return $$"""
+            <!doctype html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>PrinterShare – {{H(pcName)}}</title>
+            <style>
+              body{font:17px system-ui,Roboto,sans-serif;margin:20px;color:#111;background:#f2f4f7}
+              .card{background:#fff;border-radius:16px;padding:20px;max-width:540px;margin:auto}
+              h1{font-size:21px;margin:0 0 6px} .muted{color:#666;font-size:15px}
+              .ip{font:700 30px ui-monospace,monospace;background:#eef3ff;border-radius:10px;padding:12px;text-align:center;margin:12px 0;user-select:all}
+              ol{padding-left:22px} li{margin:9px 0} h2{font-size:17px;margin:18px 0 4px}
+              a.btn{display:block;text-align:center;background:#1a73e8;color:#fff;text-decoration:none;padding:13px;border-radius:12px;font-weight:600;margin:10px 0}
+            </style></head><body><div class="card">
+            <h1>Print from this Android phone to {{H(pcName)}}</h1>
+            <p class="muted">Printer: {{H(defaultName)}}. Your phone needs this address once:</p>
+            <div class="ip">{{H(shown)}}</div>
+            <h2>1. Turn on the phone's print service</h2>
+            <ol>
+              <li>Open <b>Settings</b> and search for <b>Printing</b> (Pixel: Connected devices › Connection preferences › Printing; Xiaomi: Connection &amp; sharing › Printing; Oppo/Realme/OnePlus: Other wireless connections / Connection &amp; sharing › Printing; Samsung: Connections › More connection settings › Printing).</li>
+              <li>Open <b>Default Print Service</b> and switch it <b>On</b>.</li>
+              <li>No Printing menu or no Default Print Service? Install the free <b>Mopria Print Service</b> app and turn it on instead.</li>
+            </ol>
+            <a class="btn" href="https://play.google.com/store/apps/details?id=org.mopria.printplugin">Get Mopria Print Service (if needed)</a>
+            <h2>2. Add the printer by its address</h2>
+            <ol>
+              <li>In Default Print Service tap <b>⋮</b> › <b>Add printer</b> › <b>Add printer by IP address</b> (Mopria: <b>+</b> › add printer manually).</li>
+              <li>Enter <b>{{H(shown)}}</b> and tap <b>Add</b>.</li>
+            </ol>
+            <h2>3. Print</h2>
+            <p>In any app: <b>Share</b> or <b>⋮</b> › <b>Print</b> › choose <b>{{H(defaultName)}}</b>.</p>
+            <p class="muted">The PC must be on with PrinterShare Agent running. On the same Wi‑Fi as the PC the printer usually appears without step 2.</p>
             </div></body></html>
             """;
     }

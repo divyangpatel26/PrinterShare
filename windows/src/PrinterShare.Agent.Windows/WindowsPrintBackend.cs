@@ -27,8 +27,21 @@ public sealed class WindowsPrintBackend : IPrintBackend
         string? def = null;
         try { def = new PrinterSettings().PrinterName; } catch { /* no default printer */ }
         return PrinterSettings.InstalledPrinters.Cast<string>()
-            .Select(n => new InstalledPrinter(n, string.Equals(n, def, StringComparison.OrdinalIgnoreCase)))
+            .Select(n => new InstalledPrinter(n, string.Equals(n, def, StringComparison.OrdinalIgnoreCase), ModelForGenericQueue(n)))
             .ToArray();
+    }
+
+    private static string? ModelForGenericQueue(string name)
+    {
+        if (!string.Equals(name.Split('\\')[^1], "Default Printer", StringComparison.OrdinalIgnoreCase))
+            return null;
+        try
+        {
+            using var queue = OpenQueue(name, out var server);
+            using var owner = server;
+            return queue.QueueDriver?.Name;
+        }
+        catch (PrintSystemException) { return null; }
     }
 
     private static PrintQueue OpenQueue(string name, out PrintServer server)

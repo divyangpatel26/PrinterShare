@@ -28,35 +28,12 @@ final class AppModel {
 
     var pairingSheet: PairingSheetMode?
 
-    // iPhone/iPad relay (announces the PC's printers on this Mac's network when the PC is on another one)
-    private let relay = IPhoneRelay()
-    private var sigtermSource: DispatchSourceSignal?
-    private var capsCache: [String: PrinterCapabilities] = [:]
-    private(set) var relayStatus: [String: String] = [:]
-    // Off by default: iPhones should talk to the PC agent directly (same network, or the agent's iPhone setup page).
-    var relayEnabled: Bool = UserDefaults.standard.object(forKey: "relayForIPhone") as? Bool ?? false {
-        didSet {
-            UserDefaults.standard.set(relayEnabled, forKey: "relayForIPhone")
-            Task { await refreshAll() }
-        }
-    }
-
     private let keychain = KeychainStore()
     private let pcStore = JSONFileStore<[PairedPC]>(fileName: "pcs.json")
     private var pollTask: Task<Void, Never>?
 
     init() {
         pcs = pcStore.load() ?? []
-        let relay = self.relay
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
-            relay.stopAll() // stop announcing printers when the app quits
-        }
-        // Also on SIGTERM (e.g. killed from Activity Monitor or a reinstall), which skips willTerminate.
-        signal(SIGTERM, SIG_IGN)
-        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { relay.stopAll(); exit(0) }
-        term.resume()
-        sigtermSource = term
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshAll()
@@ -105,10 +82,7 @@ final class AppModel {
             reachability[pc.id] = .online(info)
             printers[pc.id] = list
             await syncSystemPrinters(pc, shared: list, client: c)
-            await updateRelay(pc, info: info, shared: list, client: c)
         } catch {
-            relay.update(prefix: pc.id + "/", items: [])
-            relayStatus[pc.id] = nil
             reachability[pc.id] = ErrorExplainer.isCertificateChange(error) ? .certificateChanged
                 : ErrorExplainer.isUnauthorized(error) ? .unauthorized
                 : .offline(ErrorExplainer.message(for: error, host: pc.host, port: pc.port))
@@ -164,38 +138,6 @@ final class AppModel {
         }
     }
 
-    // MARK: - iPhone / iPad relay
-
-    private func updateRelay(_ pc: PairedPC, info: AgentInfo, shared: [PrinterSummary], client c: AgentClient) async {
-        let prefix = pc.id + "/"
-        // Agents before 0.1.1 don't report these; their iPhone port is the main port + 1.
-        let port = info.airprintPort ?? info.port + 1
-        guard relayEnabled, info.networkPrinting != false, let ip = IPhoneRelay.resolveIPv4(pc.host) else {
-            relay.update(prefix: prefix, items: [])
-            relayStatus[pc.id] = info.networkPrinting == false
-                ? "iPhones/iPads: turn on “Show ticked printers on this network” on the PC." : nil
-            return
-        }
-        if IPhoneRelay.isOnLocalSubnet(ip) {
-            // Same network: the PC announces its printers itself; a second announcement would duplicate them.
-            relay.update(prefix: prefix, items: [])
-            relayStatus[pc.id] = "iPhones/iPads on this Wi‑Fi see the printer directly."
-            return
-        }
-        var items: [IPhoneRelay.Item] = []
-        for p in shared {
-            if capsCache[p.id] == nil { capsCache[p.id] = try? await c.capabilities(printerId: p.id) }
-            let caps = capsCache[p.id]
-            items.append(IPhoneRelay.Item(
-                key: prefix + p.id, instanceName: p.name, hostLabel: IPhoneRelay.hostLabel(pcName: pc.name), ip: ip, port: port,
-                txt: IPhoneRelay.txt(printerId: p.id, printerName: p.name, pcName: pc.name,
-                                     color: caps?.supportsColor ?? true, duplex: caps?.supportsDuplex ?? false)))
-        }
-        relay.update(prefix: prefix, items: items)
-        relayStatus[pc.id] = items.isEmpty ? nil
-            : "The PC is on a different network (\(ip)), so this Mac shows its printer to iPhones/iPads on this Wi‑Fi while PrinterShare is running."
-    }
-
     // MARK: - PCs
 
     func client(for pc: PairedPC) throws -> AgentClient {
@@ -237,8 +179,6 @@ final class AppModel {
     }
 
     func removePC(_ pc: PairedPC) async {
-        relay.update(prefix: pc.id + "/", items: [])
-        relayStatus[pc.id] = nil
         if let key = credentials(pc)?.printQueueKey {
             systemQueues = await SystemPrinters.installed()
             for name in systemQueues.filter({ SystemPrinters.baseURI($0.value).hasSuffix("/\(key)") }).keys { try? await SystemPrinters.remove(name: name) }

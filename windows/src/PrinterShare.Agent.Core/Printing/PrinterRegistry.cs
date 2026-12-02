@@ -28,9 +28,16 @@ public sealed class PrinterRegistry(IPrintBackend backend, SettingsStore setting
             .Select(p =>
             {
                 var st = SafeStatus(p.QueueName);
-                return new PrinterSummary(IdFor(p.QueueName), p.QueueName, p.IsDefault, st.Status, st.Detail);
+                return new PrinterSummary(IdFor(p.QueueName), p.DisplayName, p.IsDefault, st.Status, st.Detail);
             })
             .ToArray();
+    }
+
+    /// <summary>Printer served at the plain "/ipp/print" address: Windows' default printer if shared, else the first shared.</summary>
+    public string? DefaultSharedId()
+    {
+        var shared = ListShared();
+        return (shared.FirstOrDefault(p => p.IsDefault) ?? shared.FirstOrDefault())?.Id;
     }
 
     public IReadOnlyList<InstalledPrinter> SafeList()
@@ -46,14 +53,16 @@ public sealed class PrinterRegistry(IPrintBackend backend, SettingsStore setting
     }
 
     /// <summary>Resolves an API printer id to a shared queue, or throws 404/403-style API errors.</summary>
-    public string ResolveQueue(string printerId)
+    public string ResolveQueue(string printerId) => ResolvePrinter(printerId).QueueName;
+
+    public InstalledPrinter ResolvePrinter(string printerId)
     {
         var installed = SafeList().FirstOrDefault(p => IdFor(p.QueueName) == printerId);
         if (installed is null)
             throw new ApiException(404, "printer_not_found", "That printer is no longer installed on the PC. Refresh the printer list.");
         if (!settings.Current.SharedPrinters.Contains(installed.QueueName, StringComparer.OrdinalIgnoreCase))
             throw new ApiException(403, "printer_not_shared", $"\"{installed.QueueName}\" is not shared. Tick it in the PrinterShare app on the PC.");
-        return installed.QueueName;
+        return installed;
     }
 
     public PrinterCapabilities GetCapabilities(string printerId)

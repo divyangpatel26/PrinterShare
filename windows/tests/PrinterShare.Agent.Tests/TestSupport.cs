@@ -83,6 +83,7 @@ public sealed class TestAgent : IAsyncDisposable
         {
             s.Port = agent.Port;
             s.AirPrintPort = FreePort();
+            s.StandardIppPort = FreePort();
             if (shareAll) s.SharedPrinters = backend.ListInstalledPrinters().Select(p => p.QueueName).ToList();
         });
         beforeStart?.Invoke(agent);

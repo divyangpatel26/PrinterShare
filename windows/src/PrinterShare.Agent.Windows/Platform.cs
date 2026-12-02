@@ -41,32 +41,29 @@ public static class Firewall
     public static string RuleName(int port) => $"PrinterShare Agent (TCP {port})";
 
     public const string MdnsRuleName = "PrinterShare Agent (Bonjour UDP 5353)";
-    public static string AirPrintRuleName(int port) => $"PrinterShare Agent (iPhone AirPrint TCP {port})";
+    public static string AirPrintRuleName(int port) => $"PrinterShare Agent (phones/tablets/computers IPP TCP {port})";
 
-    /// <summary>Inbound allow for this exe only: TCP {port} (printing) and UDP 5353 (Bonjour discovery),
-    /// Private profile, local subnet only.</summary>
-    public static string PowerShellCommand(int port) => PowerShellCommand(port, port + 1);
+    /// <summary>airPrintPorts: the plain IPP ports (AirPrint port and standard 631), comma-joined in one rule.</summary>
+    public static string PowerShellCommand(int port, int airPrintPort, int standardIppPort) => PowerShellCommand(port,
+        standardIppPort > 0 ? $"{airPrintPort},{standardIppPort}" : airPrintPort.ToString(), airPrintPort);
 
-    public static string PowerShellCommand(int port, int airPrintPort) =>
+    private static string PowerShellCommand(int port, string ippPorts, int airPrintPort) =>
         $"Remove-NetFirewallRule -DisplayName '{RuleName(port)}' -ErrorAction SilentlyContinue; " +
         $"Remove-NetFirewallRule -DisplayName '{MdnsRuleName}' -ErrorAction SilentlyContinue; " +
         $"Remove-NetFirewallRule -DisplayName '{AirPrintRuleName(airPrintPort)}' -ErrorAction SilentlyContinue; " +
         $"New-NetFirewallRule -DisplayName '{AirPrintRuleName(airPrintPort)}' -Direction Inbound -Action Allow -Protocol TCP " +
-        $"-LocalPort {airPrintPort} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'; " +
+        $"-LocalPort {ippPorts} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'; " +
         $"New-NetFirewallRule -DisplayName '{RuleName(port)}' -Direction Inbound -Action Allow -Protocol TCP " +
         $"-LocalPort {port} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'; " +
         $"New-NetFirewallRule -DisplayName '{MdnsRuleName}' -Direction Inbound -Action Allow -Protocol UDP " +
         $"-LocalPort 5353 -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'";
 
-    /// <summary>Runs the command elevated (UAC prompt). Returns false if the user declined.</summary>
-    public static bool AddRuleElevated(int port) => AddRuleElevated(port, port + 1);
-
-    public static bool AddRuleElevated(int port, int airPrintPort)
+    public static bool AddRuleElevated(int port, int airPrintPort, int standardIppPort)
     {
         try
         {
             var p = Process.Start(new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -Command \"{PowerShellCommand(port, airPrintPort)}\"")
+                $"-NoProfile -ExecutionPolicy Bypass -Command \"{PowerShellCommand(port, airPrintPort, standardIppPort)}\"")
             { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
             p?.WaitForExit(30_000);
             return p?.ExitCode == 0;

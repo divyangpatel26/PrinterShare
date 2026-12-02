@@ -75,9 +75,14 @@ public sealed class AgentHost : IAsyncDisposable
             Settings = Settings, Clients = Clients, Pairing = Pairing, Printers = Printers, Jobs = Jobs,
             CertificateFingerprint = () => CertificateFingerprint,
             Ipp = new Ipp.IppPrinterService(Clients, Printers, Jobs, Settings, Backend),
+            StandardIppActive = () => StandardIppActive,
         };
         _server = new ApiServer(ctx);
-        await _server.StartAsync(_cert!, Settings.Current.Port, bindAddress, Settings.Current.AirPrintPort);
+        StandardIppActive = Settings.Current.StandardIppPort > 0 && PortIsFree(Settings.Current.StandardIppPort, bindAddress);
+        if (Settings.Current.StandardIppPort > 0 && !StandardIppActive)
+            AgentLog.Warn($"Port {Settings.Current.StandardIppPort} is used by another program; devices can still use port {Settings.Current.AirPrintPort}.");
+        await _server.StartAsync(_cert!, Settings.Current.Port, bindAddress, Settings.Current.AirPrintPort,
+            StandardIppActive ? Settings.Current.StandardIppPort : null);
         SetState(AgentRunState.Running, null);
         if (!_discoveryHooked)
         {
@@ -93,6 +98,24 @@ public sealed class AgentHost : IAsyncDisposable
         if (_server is not null) await _server.DisposeAsync();
         _cert = _certs.Regenerate(Dns.GetHostName());
         await StartServerAsync(null);
+    }
+
+    /// <summary>True when the standard IPP port (631) is being served.</summary>
+    public bool StandardIppActive { get; private set; }
+
+    /// <summary>Port devices should use for plain IPP: 631 when available, else the AirPrint port.</summary>
+    public int PublicIppPort => StandardIppActive ? Settings.Current.StandardIppPort : Settings.Current.AirPrintPort;
+
+    private static bool PortIsFree(int port, IPAddress? bind)
+    {
+        try
+        {
+            var l = new TcpListener(bind ?? IPAddress.Any, port);
+            l.Start();
+            l.Stop();
+            return true;
+        }
+        catch (SocketException) { return false; }
     }
 
     public void RevokeClient(string clientId)
@@ -124,7 +147,8 @@ public sealed class AgentHost : IAsyncDisposable
                     _mdns = new Network.MdnsAdvertiser(Dns.GetHostName(),
                     [
                         new Network.ServiceDef("_ipps._tcp.local", Settings.Current.Port, Tls: true),
-                        new Network.ServiceDef("_ipp._tcp.local", Settings.Current.AirPrintPort, Tls: false), // iPhone/iPad
+                        // iPhone/iPad, Android, Windows, ChromeOS: plain IPP on 631 when we have it.
+                        new Network.ServiceDef("_ipp._tcp.local", PublicIppPort, Tls: false),
                     ]);
                     _mdns.Start();
                 }
@@ -155,10 +179,10 @@ public sealed class AgentHost : IAsyncDisposable
                 ["txtvers"] = "1",
                 ["qtotal"] = "1",
                 ["rp"] = $"{Ipp.IppPrinterService.PathPrefix.TrimStart('/')}/{p.Id}",
-                ["ty"] = $"PrinterShare {p.Name}",
-                ["product"] = "(PrinterShare)",
+                ["ty"] = p.Name,
+                ["product"] = $"({p.Name})",
                 ["note"] = pcName,
-                ["pdl"] = "application/pdf,image/urf",
+                ["pdl"] = "application/pdf,image/pwg-raster,image/urf,image/jpeg,image/png",
                 ["URF"] = caps is null ? "V1.4,CP1,IS1,MT1-2,OB10,PQ4,RS300,W8" : Ipp.IppPrinterService.UrfSupported(caps),
                 ["Color"] = caps?.SupportsColor == true ? "T" : "F",
                 ["Duplex"] = caps?.SupportsDuplex == true ? "T" : "F",
@@ -172,7 +196,7 @@ public sealed class AgentHost : IAsyncDisposable
                 ["TBCP"] = "F",
                 ["adminurl"] = $"https://{Dns.GetHostName()}:{Settings.Current.Port}/",
             };
-            list.Add(new Network.AdvertisedPrinter($"{p.Name} @ {pcName}", txt["rp"], txt));
+            list.Add(new Network.AdvertisedPrinter(p.Name, txt["rp"], txt));
         }
         return list;
     }

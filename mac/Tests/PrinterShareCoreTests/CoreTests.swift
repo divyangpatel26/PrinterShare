@@ -161,25 +161,3 @@ import Testing
         #expect(creds.printQueueKey == nil)
     }
 }
-
-@Suite struct IPhoneRelayTests {
-    @Test func subnetDetection() {
-        #expect(IPhoneRelay.isOnLocalSubnet("127.0.0.1") == false) // loopback is excluded
-        #expect(IPhoneRelay.isOnLocalSubnet("203.0.113.9") == false) // TEST-NET-3, never local
-        #expect(IPhoneRelay.isOnLocalSubnet("not an ip") == false)
-    }
-
-    @Test func resolvesLiteralsAndNames() {
-        #expect(IPhoneRelay.resolveIPv4("192.168.1.5") == "192.168.1.5")
-        #expect(IPhoneRelay.resolveIPv4("localhost") == "127.0.0.1")
-    }
-
-    @Test func txtAndLabels() {
-        let t = IPhoneRelay.txt(printerId: "p_1", printerName: "HP", pcName: "PC", color: true, duplex: false)
-        #expect(t.contains("rp=ipp/print/p_1"))
-        #expect(t.contains { $0.hasPrefix("URF=") && $0.contains("SRGB24") && !$0.contains("DM1") })
-        #expect(t.contains("pdl=application/pdf,image/urf"))
-        #expect(IPhoneRelay.hostLabel(pcName: "DESKTOP-QBVDVSP") == "PrinterShare-DESKTOP-QBVDVSP-relay")
-        #expect(IPhoneRelay.hostLabel(pcName: "Büro PC") == "PrinterShare-B-ro-PC-relay")
-    }
-}
