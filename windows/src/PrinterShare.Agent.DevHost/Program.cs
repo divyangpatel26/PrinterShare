@@ -39,6 +39,9 @@ void NewCode()
 }
 File.WriteAllText(Path.Combine(data, "fingerprint.txt"), host.CertificateFingerprint);
 if (argsList.Contains("--pair")) NewCode();
+// --auto-pair: open a new code whenever one is used (scripted tests that pair more than once).
+if (argsList.Contains("--auto-pair"))
+    host.Pairing.Changed += () => { if (host.Pairing.Active is null) NewCode(); };
 Console.WriteLine("Commands: p = new pairing code, l = list paired Macs, r <clientId> = revoke, q = quit");
 Console.WriteLine("READY");
 if (argsList.Contains("--no-stdin"))

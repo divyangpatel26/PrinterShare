@@ -3,7 +3,8 @@
 Print PDFs from a MacBook to a printer attached to a Windows PC (USB is fine; the printer needs no Wi‑Fi or AirPrint), over your home network. No cloud, no account, no port forwarding.
 
 - **Windows agent** — a tray app (C#/.NET 10) that runs as you, lists your printer queues, lets you share specific ones, pairs Macs, receives PDFs over HTTPS, renders pages with PDFium and prints through the existing Windows driver.
-- **Mac app** — a SwiftUI menu‑bar app with a regular window: drop a PDF, see its page count, pick printer, pages, copies, paper, orientation, two‑sided and grayscale, send, and follow the job.
+- **AirPrint / Bonjour** — the agent announces shared printers on the local network, so they appear in macOS **Add Printer** and in the **Print** screen of iPhones and iPads, like any AirPrint printer (switchable on the PC).
+- **Mac app (optional)** — a small menu‑bar bridge: connect to the PC once (pairing code + fingerprint check) and it adds the PC's printer to macOS and keeps it in sync. You then print from the normal Print dialog of any app (Preview, Safari, Word…). The app itself doesn't print documents.
 
 Start here: **[docs/SETUP.md](docs/SETUP.md)** (step‑by‑step first run). Also: [architecture](docs/ARCHITECTURE.md) · [API v1](docs/API.md) · [testing & what was verified](docs/TESTING.md) · [roadmap incl. Mac Print dialog](docs/ROADMAP.md).
 
@@ -43,9 +44,9 @@ cd mac
 swift test
 ```
 ```bash
-./scripts/build-app.sh
+./scripts/build-dmg.sh
 ```
-- Produces `mac/dist/PrinterShare.app`, universal (arm64 + x86_64), Hardened Runtime, **ad‑hoc signed** (runs on the Mac that built it). Copy to `/Applications`.
+- Produces `mac/dist/PrinterShare-0.1.0.dmg` (drag‑to‑Applications installer) via `scripts/build-app.sh`, which builds `mac/dist/PrinterShare.app`, universal (arm64 + x86_64), Hardened Runtime, **ad‑hoc signed** (runs on the Mac that built it). Copy to `/Applications`.
 - To distribute to another Mac: `SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./scripts/build-app.sh`, then notarize:
   ```bash
   ditto -c -k --keepParent dist/PrinterShare.app dist/PrinterShare.zip
@@ -62,7 +63,7 @@ swift test
 ```bash
 ./scripts/e2e-mock.sh
 ```
-Starts the real .NET agent with mock printers and runs the Swift client against it over HTTPS: pairing, pinning, upload, idempotency, status, validation, offline printer, page order and rotation.
+Starts the real .NET agent with mock printers and runs the Swift client against it over HTTPS: pairing, pinning, upload, idempotency, status, validation, offline printer, page order and rotation. Add `--system-printers` to also print through the real macOS print system (temporarily adds and then removes a printer named `PrinterShare_TEST_E2E`).
 
 ## Licenses of dependencies
 - PDFtoImage 5.4.0 — MIT · PDFium (via bblanchon.PDFium binaries) — BSD‑3‑Clause / Apache‑2.0 · SkiaSharp — MIT
@@ -70,4 +71,4 @@ Starts the real .NET agent with mock printers and runs the Swift client against 
 - Mac app uses only Apple system frameworks (SwiftUI, PDFKit, CryptoKit, Security).
 
 ## Status
-Automated tests pass for the agent core, the Mac core and the cross‑language protocol. The Windows tray app compiles but has **not yet been run on Windows**, and **no physical print has been made yet**. Follow the manual plan in [docs/TESTING.md](docs/TESTING.md) on your PC and printer to finish verifying the MVP.
+Automated tests pass for the agent core, the Mac core, the cross‑language protocol, and printing through the real macOS print system to the agent. The Windows tray app compiles but has **not yet been run on Windows**, and **no physical print has been made yet**. Follow the manual plan in [docs/TESTING.md](docs/TESTING.md) on your PC and printer to finish verifying the MVP.

@@ -54,8 +54,21 @@ public sealed class MockPrintBackend : IPrintBackend
     private static readonly PaperSizeInfo A4 = new("9:A4", "A4", 595.3, 841.9);
     private static readonly PaperSizeInfo Legal = new("5:Legal", "Legal", 612, 1008);
 
+    /// <summary>Test hook: paper list for the Laser mock, as JSON [[widthPt, heightPt, name], ...]
+    /// (e.g. captured from a real driver), via PRINTERSHARE_MOCK_PAPERS.</summary>
+    private static readonly PaperSizeInfo[]? CustomPapers = LoadCustomPapers();
+
+    private static PaperSizeInfo[]? LoadCustomPapers()
+    {
+        var path = Environment.GetEnvironmentVariable("PRINTERSHARE_MOCK_PAPERS");
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        var rows = JsonSerializer.Deserialize<JsonElement[][]>(File.ReadAllText(path))!;
+        return rows.Select((r, i) => new PaperSizeInfo($"{300 + i}:{r[2].GetString()}", r[2].GetString()!, r[0].GetDouble(), r[1].GetDouble())).ToArray();
+    }
+
     public DriverCapabilities GetCapabilities(string queueName) => queueName switch
     {
+        Laser when CustomPapers is not null => new DriverCapabilities(CustomPapers, CustomPapers[0].Id, true, true, 999),
         Basic => new DriverCapabilities([Letter, A4], Letter.Id, false, false, 1),
         _ => new DriverCapabilities([Letter, A4, Legal], Letter.Id, true, true, 999),
     };
@@ -67,6 +80,7 @@ public sealed class MockPrintBackend : IPrintBackend
         var paper = caps.PaperSizes.FirstOrDefault(p => p.Id == r.Options.PaperSizeId) ?? caps.PaperSizes[0];
         var dir = Path.Combine(_outputDir, Sanitize(r.DocumentName));
         Directory.CreateDirectory(dir);
+        File.Copy(r.PdfPath, Path.Combine(dir, "input.pdf"), overwrite: true); // exactly what the agent received
 
         // 0.25" hard margins, like many laser printers. Units: points.
         var paperSize = new SizeD(paper.WidthPt, paper.HeightPt);

@@ -106,6 +106,9 @@ public final class AgentClient: NSObject, URLSessionDelegate, Sendable {
         try await send("v1/printers/\(printerId)/capabilities")
     }
 
+    /// Issues a new key for the macOS print system (invalidates the previous one for this Mac).
+    public func printQueueAccess() async throws -> PrintQueueAccess { try await send("v1/print-queue-access", method: "POST") }
+
     public func status(jobId: String) async throws -> JobStatus { try await send("v1/jobs/\(jobId)") }
 
     public func recentJobs() async throws -> [JobStatus] {

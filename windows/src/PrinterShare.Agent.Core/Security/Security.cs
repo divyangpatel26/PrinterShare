@@ -79,6 +79,8 @@ public sealed record PairedClient(string ClientId, string Name, string TokenHash
 {
     public DateTimeOffset? LastSeenAt { get; set; }
     public string? LastAddress { get; set; }
+    /// <summary>SHA-256 of the key embedded in this Mac's macOS print-queue URLs (see /v1/print-queue-access).</summary>
+    public string? PrintQueueKeyHash { get; set; }
 }
 
 /// <summary>Per-Mac credentials. Only a SHA-256 hash of each bearer token is stored.</summary>
@@ -134,6 +136,47 @@ public sealed class ClientRegistry
                     if (DateTimeOffset.UtcNow - _lastSave > TimeSpan.FromMinutes(1)) Save();
                     return c;
                 }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Issues (or replaces) the key macOS's print system uses for this Mac. It is separate from the API token because
+    /// CUPS keeps it in the printer's device URL. Revoking the Mac invalidates it too.
+    /// </summary>
+    public string IssuePrintQueueKey(string clientId)
+    {
+        var key = Base64Url(RandomNumberGenerator.GetBytes(24));
+        lock (_gate)
+        {
+            var c = _clients.FirstOrDefault(x => x.ClientId == clientId) ?? throw new InvalidOperationException("Unknown client");
+            c.PrintQueueKeyHash = Hash(key);
+            Save();
+        }
+        AgentLog.Info($"Issued macOS print-queue key for {clientId}");
+        return key;
+    }
+
+    /// <summary>The existing key can't be recovered (only its hash is stored), so callers reuse one they already hold.</summary>
+    public bool HasPrintQueueKey(string clientId)
+    {
+        lock (_gate) return _clients.Any(c => c.ClientId == clientId && c.PrintQueueKeyHash is not null);
+    }
+
+    public PairedClient? AuthenticatePrintQueueKey(string? key, IPAddress? remote)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length > 128) return null;
+        var hash = Convert.FromBase64String(Hash(key));
+        lock (_gate)
+        {
+            foreach (var c in _clients)
+            {
+                if (c.PrintQueueKeyHash is null) continue;
+                if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromBase64String(c.PrintQueueKeyHash))) continue;
+                c.LastSeenAt = DateTimeOffset.UtcNow;
+                c.LastAddress = remote?.ToString();
+                return c;
             }
         }
         return null;

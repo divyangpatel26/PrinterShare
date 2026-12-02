@@ -22,6 +22,8 @@ Source of truth: `windows/src/PrinterShare.Agent.Core/Api/` (server) and `mac/So
 | `GET /v1/jobs/{job_id}` | bearer | Job status |
 | `GET /v1/jobs` | bearer | This Mac's 50 most recent jobs |
 | `POST /v1/jobs/{job_id}/cancel` | bearer | Cancel (reliable before spooling, best effort after) |
+| `POST /v1/print-queue-access` | bearer | Issue this Mac's key for the macOS print system; returns per-printer IPP paths |
+| `POST /ipp/print/{printer_id}/{key}` | key in path | IPP endpoint used by macOS printing (see below) |
 
 ### `GET /v1/info`
 ```json
@@ -96,6 +98,21 @@ While the job waits in the queue, printer problems are reported in `message` (e.
 - `received` → `cancelled`. Reliable: nothing reached Windows.
 - `preparing`/`spooling` → spooling is aborted between pages; pages already handed to Windows may still print.
 - `sent_to_windows`/`printing` → the agent deletes the Windows queue job (`PrintSystemJobInfo.Cancel`). Pages already in the printer's memory usually still print.
+
+## macOS print system (IPP)
+`POST /v1/print-queue-access` → `{ "key": "…", "path_prefix": "/ipp/print", "printers": [{ "printer_id": "p_…", "name": "HP LaserJet", "path": "/ipp/print/p_…/<key>" }] }`.
+A new key replaces the previous one for this Mac (only its SHA‑256 is stored); revoking the Mac invalidates it.
+
+The Mac adds each printer with `lpadmin -p PrinterShare_<PC>_<printer> -E -v ipps://<host>:47631<path> -m everywhere -o printer-error-policy=retry-current-job`. CUPS then talks IPP/2.0 (RFC 8011, `application/ipp` over the same TLS port) to the agent:
+
+| Operation | Notes |
+|---|---|
+| Get-Printer-Attributes | PDF only (`document-format-supported = application/pdf`), media from the driver's paper sizes as PWG names (`iso_a4_210x297mm`, `na_letter_8.5x11in`, `custom_…`) plus `media-col-database`, `sides-supported` from duplex support, `print-color-mode-supported`, `copies-supported`, `page-ranges-supported = false` (macOS applies ranges itself), printer state from the Windows queue (`offline-report` etc.) |
+| Validate-Job, Print-Job | Same validation and pipeline as `PUT /v1/jobs`; unsupported duplex/paper → `successful-ok-ignored-or-substituted`; non‑PDF → `client-error-document-format-error` |
+| Get-Job-Attributes, Get-Jobs | `job-state`: pending (received/preparing), processing (spooling → printing), completed (printed, or `left_queue` with `job-completed-with-warnings`), canceled, aborted (failed / outcome unknown) |
+| Cancel-Job | Same semantics as the REST cancel |
+
+Wrong or revoked key → `client-error-not-authorized`. These jobs also appear in `GET /v1/jobs` for the Mac.
 
 ## Versioning
 Breaking changes get `/v2/…`; `api_version` in `/v1/info` lets clients refuse an agent they don't understand. New optional JSON fields may be added to v1.

@@ -32,6 +32,8 @@ public sealed class JobRecord
     public bool CancelRequested { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>Set for jobs that arrived through the macOS print system (IPP).</summary>
+    public int? IppJobId { get; set; }
 
     public string Key => JobStore.KeyOf(ClientId, JobId);
 
@@ -158,14 +160,10 @@ public sealed partial class JobManager : IDisposable
                 throw new ApiException(411, "invalid_request", "Content-Length is required.");
             if (contentLength > s.MaxUploadBytes)
                 throw new ApiException(413, "file_too_large", $"The PDF is larger than this PC's limit of {s.MaxUploadMegabytes} MB.");
-            var pending = _store.All().Count(j => j.State is JobState.Received or JobState.Preparing or JobState.Spooling);
-            if (pending >= s.MaxQueuedJobs)
-                throw new ApiException(429, "queue_full", $"The PC already has {pending} jobs waiting. Try again when some finish.");
-
-            var (queue, _) = _printers.ValidateOptions(options);
+            var queue = Precheck(options);
 
             // Stream to a private temp file while hashing.
-            tmp = Path.Combine(_paths.Spool, Guid.NewGuid().ToString("N") + ".pdf");
+            tmp = NewSpoolPath();
             long written = 0;
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
@@ -187,38 +185,8 @@ public sealed partial class JobManager : IDisposable
             if (actual != declaredSha256)
                 throw new ApiException(400, "checksum_mismatch", "The file arrived damaged (checksum mismatch). Nothing was printed; send it again.");
 
-            var info = PdfEngine.Inspect(tmp, s.MaxPages);
-            if (!info.Ok)
-            {
-                var (status, code) = info.Problem switch
-                {
-                    PdfProblem.Encrypted => (422, "encrypted_pdf"),
-                    PdfProblem.Truncated => (422, "truncated_pdf"),
-                    PdfProblem.TooManyPages => (413, "too_many_pages"),
-                    _ => (422, "invalid_pdf"),
-                };
-                throw new ApiException(status, code, info.Message);
-            }
-
-            IReadOnlyList<int> pages;
-            try { pages = PageRange.Parse(options.PageRange, info.PageCount); }
-            catch (PageRange.PageRangeException ex) { throw new ApiException(422, "invalid_page_range", ex.Message, "page_range"); }
-
-            var now = DateTimeOffset.UtcNow;
-            var record = new JobRecord
-            {
-                ClientId = clientId, JobId = jobId, Sha256 = actual, OptionsKey = optionsKey, Options = options,
-                QueueName = queue, DocumentName = DocumentNameFor(clientId, jobId, options.FileName),
-                State = JobState.Received, Message = "Received by the PC. Waiting to print.",
-                Pages = pages.ToList(), PageSizes = info.PageSizesPt.ToList(), SpoolPath = tmp,
-                CreatedAt = now, UpdatedAt = now,
-            };
-            if (!_store.TryAdd(record))
-                throw new ApiException(409, "upload_in_progress", "This job id was just created by another request.");
+            var record = Register(clientId, jobId, tmp, actual, written, options, queue, ippJobId: null);
             tmp = null; // owned by the record now
-            AgentLog.Info($"Job {jobId} received from {clientId}: {written} bytes, {pages.Count} page(s), queue '{queue}'");
-            _queue.Writer.TryWrite(key);
-            JobsChanged?.Invoke();
             return (record.ToResponse(), true);
         }
         finally
@@ -227,6 +195,71 @@ public sealed partial class JobManager : IDisposable
             if (tmp is not null) TryDelete(tmp);
         }
     }
+
+    public string NewSpoolPath() => Path.Combine(_paths.Spool, Guid.NewGuid().ToString("N") + ".pdf");
+
+    /// <summary>Checks queue capacity and options before any document bytes are accepted. Returns the Windows queue.</summary>
+    public string Precheck(PrintOptions options)
+    {
+        var pending = _store.All().Count(j => j.State is JobState.Received or JobState.Preparing or JobState.Spooling);
+        if (pending >= _settings.Current.MaxQueuedJobs)
+            throw new ApiException(429, "queue_full", $"The PC already has {pending} jobs waiting. Try again when some finish.");
+        return _printers.ValidateOptions(options).Queue;
+    }
+
+    /// <summary>Validates a fully received document and queues it. On success the record owns <paramref name="tmp"/>;
+    /// on failure (ApiException) the caller must delete it.</summary>
+    public JobRecord Register(string clientId, string jobId, string tmp, string sha256, long bytes, PrintOptions options,
+        string queue, int? ippJobId)
+    {
+        var info = PdfEngine.Inspect(tmp, _settings.Current.MaxPages);
+        if (!info.Ok)
+        {
+            var (status, code) = info.Problem switch
+            {
+                PdfProblem.Encrypted => (422, "encrypted_pdf"),
+                PdfProblem.Truncated => (422, "truncated_pdf"),
+                PdfProblem.TooManyPages => (413, "too_many_pages"),
+                _ => (422, "invalid_pdf"),
+            };
+            throw new ApiException(status, code, info.Message);
+        }
+
+        IReadOnlyList<int> pages;
+        try { pages = PageRange.Parse(options.PageRange, info.PageCount); }
+        catch (PageRange.PageRangeException ex) { throw new ApiException(422, "invalid_page_range", ex.Message, "page_range"); }
+
+        var now = DateTimeOffset.UtcNow;
+        var record = new JobRecord
+        {
+            ClientId = clientId, JobId = jobId, Sha256 = sha256, OptionsKey = options.CanonicalKey(), Options = options,
+            QueueName = queue, DocumentName = DocumentNameFor(clientId, jobId, options.FileName),
+            State = JobState.Received, Message = "Received by the PC. Waiting to print.",
+            Pages = pages.ToList(), PageSizes = info.PageSizesPt.ToList(), SpoolPath = tmp,
+            CreatedAt = now, UpdatedAt = now, IppJobId = ippJobId,
+        };
+        if (!_store.TryAdd(record))
+            throw new ApiException(409, "upload_in_progress", "This job id was just created by another request.");
+        AgentLog.Info($"Job {jobId} received from {clientId}{(ippJobId is null ? "" : " via macOS printing")}: {bytes} bytes, {pages.Count} page(s), queue '{queue}'");
+        _queue.Writer.TryWrite(record.Key);
+        JobsChanged?.Invoke();
+        return record;
+    }
+
+    private int _ippJobCounter = -1;
+
+    /// <summary>IPP job ids are small integers, unique per agent installation.</summary>
+    public int NextIppJobId()
+    {
+        if (_ippJobCounter < 0)
+            Interlocked.CompareExchange(ref _ippJobCounter, _store.All().Select(j => j.IppJobId ?? 0).DefaultIfEmpty(0).Max(), -1);
+        return Interlocked.Increment(ref _ippJobCounter);
+    }
+
+    public JobRecord? FindByIppId(string clientId, int ippJobId) =>
+        _store.All().FirstOrDefault(j => j.ClientId == clientId && j.IppJobId == ippJobId);
+
+    public JobRecord? Find(string clientId, string jobId) => _store.Get(JobStore.KeyOf(clientId, jobId));
 
     private JobStatusResponse? CheckExisting(string key, string sha, string optionsKey)
     {

@@ -40,19 +40,33 @@ public static class Firewall
 {
     public static string RuleName(int port) => $"PrinterShare Agent (TCP {port})";
 
-    /// <summary>Inbound allow for this exe, this TCP port only, Private profile, local subnet only.</summary>
-    public static string PowerShellCommand(int port) =>
+    public const string MdnsRuleName = "PrinterShare Agent (Bonjour UDP 5353)";
+    public static string AirPrintRuleName(int port) => $"PrinterShare Agent (iPhone AirPrint TCP {port})";
+
+    /// <summary>Inbound allow for this exe only: TCP {port} (printing) and UDP 5353 (Bonjour discovery),
+    /// Private profile, local subnet only.</summary>
+    public static string PowerShellCommand(int port) => PowerShellCommand(port, port + 1);
+
+    public static string PowerShellCommand(int port, int airPrintPort) =>
         $"Remove-NetFirewallRule -DisplayName '{RuleName(port)}' -ErrorAction SilentlyContinue; " +
+        $"Remove-NetFirewallRule -DisplayName '{MdnsRuleName}' -ErrorAction SilentlyContinue; " +
+        $"Remove-NetFirewallRule -DisplayName '{AirPrintRuleName(airPrintPort)}' -ErrorAction SilentlyContinue; " +
+        $"New-NetFirewallRule -DisplayName '{AirPrintRuleName(airPrintPort)}' -Direction Inbound -Action Allow -Protocol TCP " +
+        $"-LocalPort {airPrintPort} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'; " +
         $"New-NetFirewallRule -DisplayName '{RuleName(port)}' -Direction Inbound -Action Allow -Protocol TCP " +
-        $"-LocalPort {port} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'";
+        $"-LocalPort {port} -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'; " +
+        $"New-NetFirewallRule -DisplayName '{MdnsRuleName}' -Direction Inbound -Action Allow -Protocol UDP " +
+        $"-LocalPort 5353 -Profile Private -RemoteAddress LocalSubnet -Program '{Environment.ProcessPath}'";
 
     /// <summary>Runs the command elevated (UAC prompt). Returns false if the user declined.</summary>
-    public static bool AddRuleElevated(int port)
+    public static bool AddRuleElevated(int port) => AddRuleElevated(port, port + 1);
+
+    public static bool AddRuleElevated(int port, int airPrintPort)
     {
         try
         {
             var p = Process.Start(new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -Command \"{PowerShellCommand(port)}\"")
+                $"-NoProfile -ExecutionPolicy Bypass -Command \"{PowerShellCommand(port, airPrintPort)}\"")
             { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
             p?.WaitForExit(30_000);
             return p?.ExitCode == 0;

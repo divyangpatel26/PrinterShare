@@ -20,6 +20,8 @@ internal sealed class MainForm : Form
     private readonly TextBox _fingerprint = ReadOnlyBox(2, mono: true);
     private readonly CheckBox _launchAtSignIn = new() { Text = "Start PrinterShare Agent when I sign in to Windows", AutoSize = true };
     private readonly Label _networkProfile = new() { AutoSize = true, MaximumSize = new Size(640, 0) };
+    private readonly PictureBox _qr = new() { Size = new Size(150, 150), SizeMode = PictureBoxSizeMode.Zoom };
+    private readonly TextBox _iphoneLink = ReadOnlyBox(3);
 
     // Printers tab
     private readonly ListView _printers = MakeList(("Share", 50), ("Printer", 300), ("Status", 260));
@@ -54,6 +56,7 @@ internal sealed class MainForm : Form
         Controls.Add(tabs);
 
         _host.StateChanged += () => this.BeginInvokeSafe(RefreshStatus);
+        _host.Settings.Changed += () => this.BeginInvokeSafe(RefreshStatus);
         _host.Jobs.JobsChanged += () => this.BeginInvokeSafe(RefreshJobs);
         _host.Clients.Changed += () => this.BeginInvokeSafe(RefreshMacs);
         _host.Pairing.Changed += () => this.BeginInvokeSafe(RefreshPairing);
@@ -91,11 +94,23 @@ internal sealed class MainForm : Form
         _launchAtSignIn.Checked = StartupRegistration.IsEnabled;
         _launchAtSignIn.CheckedChanged += (_, _) => StartupRegistration.Set(_launchAtSignIn.Checked);
 
+        flow.Controls.Add(Heading("Set up an iPhone or iPad"));
+        flow.Controls.Add(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(640, 0),
+            Text = "On the same Wi-Fi as this PC, the printer simply appears when you tap Print. If the phone's Wi-Fi is a different network " +
+                   "(for example a second router), scan this code with the iPhone camera once and tap \"Install printer on this iPhone\".",
+        });
+        var iphoneRow = new FlowLayoutPanel { AutoSize = true };
+        iphoneRow.Controls.Add(_qr);
+        iphoneRow.Controls.Add(_iphoneLink);
+        flow.Controls.Add(iphoneRow);
+
         flow.Controls.Add(Heading("Windows Firewall"));
         flow.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(640, 0),
-            Text = $"Allow inbound TCP {_host.Settings.Current.Port} for this app on Private networks from your local subnet only. " +
+            Text = $"Allow inbound TCP {_host.Settings.Current.Port} (Mac printing), TCP {_host.Settings.Current.AirPrintPort} (iPhone/iPad AirPrint) and UDP 5353 (Bonjour, so devices can find the printer) for this app, on Private networks, from your local subnet only. " +
                    "Your Wi-Fi network must be set to Private in Windows Settings > Network & internet.",
         });
         flow.Controls.Add(_networkProfile);
@@ -104,13 +119,13 @@ internal sealed class MainForm : Form
         add.Click += async (_, _) =>
         {
             add.Enabled = false;
-            var ok = await Task.Run(() => Firewall.AddRuleElevated(_host.Settings.Current.Port));
+            var ok = await Task.Run(() => Firewall.AddRuleElevated(_host.Settings.Current.Port, _host.Settings.Current.AirPrintPort));
             add.Enabled = true;
             MessageBox.Show(this, ok ? "Firewall rule added." : "The firewall rule was not added (cancelled or failed). You can copy the command and run it in an elevated PowerShell.",
                 "Firewall", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         };
         var copy = new Button { Text = "Copy PowerShell command", AutoSize = true };
-        copy.Click += (_, _) => Clipboard.SetText(Firewall.PowerShellCommand(_host.Settings.Current.Port));
+        copy.Click += (_, _) => Clipboard.SetText(Firewall.PowerShellCommand(_host.Settings.Current.Port, _host.Settings.Current.AirPrintPort));
         fwButtons.Controls.AddRange([add, copy]);
         flow.Controls.Add(fwButtons);
 
@@ -157,6 +172,14 @@ internal sealed class MainForm : Form
         var refresh = new Button { Text = "Refresh", AutoSize = true };
         refresh.Click += async (_, _) => await RefreshPrintersAsync();
         top.Controls.Add(refresh);
+        var discovery = new CheckBox
+        {
+            AutoSize = true, MaximumSize = new Size(620, 0), Checked = _host.Settings.Current.NetworkDiscovery,
+            Text = "Show ticked printers on this network (AirPrint): any Mac, iPhone or iPad on your local network can find and use them " +
+                   "without pairing — Add Printer on a Mac, the Print button on an iPhone/iPad",
+        };
+        discovery.CheckedChanged += (_, _) => _host.Settings.Update(s => s.NetworkDiscovery = discovery.Checked);
+        top.Controls.Add(discovery);
         page.Controls.Add(_printers);
         page.Controls.Add(top);
         return page;
@@ -254,6 +277,25 @@ internal sealed class MainForm : Form
         foreach (var (ifn, addr) in AgentHost.LanAddresses()) lines.Add($"Address:   {addr}   ({ifn})");
         lines.Add($"Port:      {port}");
         _connection.Text = string.Join(Environment.NewLine, lines);
+
+        // iPhone setup link: the agent serves the page itself on its AirPrint port.
+        var ip = AgentHost.LanAddresses().Select(a => a.Address).FirstOrDefault();
+        if (ip is not null && _host.Settings.Current.NetworkDiscovery)
+        {
+            var url = $"http://{ip}:{_host.Settings.Current.AirPrintPort}/iphone";
+            _iphoneLink.Text = url + Environment.NewLine + "(open in Safari on the iPhone, or scan the code)";
+            using var gen = new QRCoder.QRCodeGenerator();
+            using var data = gen.CreateQrCode(url, QRCoder.QRCodeGenerator.ECCLevel.M);
+            var png = new QRCoder.PngByteQRCode(data).GetGraphic(6);
+            _qr.Image?.Dispose();
+            _qr.Image = Image.FromStream(new System.IO.MemoryStream(png));
+        }
+        else
+        {
+            _qr.Image = null;
+            _iphoneLink.Text = _host.Settings.Current.NetworkDiscovery ? "No network connection." :
+                "Turn on \"Show ticked printers on this network\" (Printers tab) to print from phones.";
+        }
         _fingerprint.Text = _host.CertificateFingerprint;
     }
 

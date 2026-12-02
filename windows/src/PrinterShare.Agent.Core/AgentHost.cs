@@ -27,6 +27,7 @@ public sealed class AgentHost : IAsyncDisposable
     private readonly CertificateManager _certs;
     private X509Certificate2? _cert;
     private ApiServer? _server;
+    private bool _discoveryHooked;
 
     public AgentRunState State { get; private set; } = AgentRunState.Stopped;
     public string? StateDetail { get; private set; }
@@ -73,10 +74,17 @@ public sealed class AgentHost : IAsyncDisposable
         {
             Settings = Settings, Clients = Clients, Pairing = Pairing, Printers = Printers, Jobs = Jobs,
             CertificateFingerprint = () => CertificateFingerprint,
+            Ipp = new Ipp.IppPrinterService(Clients, Printers, Jobs, Settings, Backend),
         };
         _server = new ApiServer(ctx);
-        await _server.StartAsync(_cert!, Settings.Current.Port, bindAddress);
+        await _server.StartAsync(_cert!, Settings.Current.Port, bindAddress, Settings.Current.AirPrintPort);
         SetState(AgentRunState.Running, null);
+        if (!_discoveryHooked)
+        {
+            _discoveryHooked = true;
+            Settings.Changed += () => Task.Run(UpdateNetworkDiscovery);
+        }
+        UpdateNetworkDiscovery();
     }
 
     /// <summary>New TLS identity. Every Mac will see a certificate-changed warning and must re-pair.</summary>
@@ -91,6 +99,82 @@ public sealed class AgentHost : IAsyncDisposable
     {
         Clients.Revoke(clientId);
         Jobs.CancelPendingForClient(clientId);
+    }
+
+    // ------------------------------------------------------------------ Bonjour
+
+    private Network.MdnsAdvertiser? _mdns;
+    private readonly Lock _mdnsGate = new();
+
+    /// <summary>Starts/stops/refreshes the Bonjour announcement to match settings and shared printers.</summary>
+    public void UpdateNetworkDiscovery()
+    {
+        lock (_mdnsGate)
+        {
+            if (!Settings.Current.NetworkDiscovery || State != AgentRunState.Running)
+            {
+                _mdns?.Dispose();
+                _mdns = null;
+                return;
+            }
+            if (_mdns is null)
+            {
+                try
+                {
+                    _mdns = new Network.MdnsAdvertiser(Dns.GetHostName(),
+                    [
+                        new Network.ServiceDef("_ipps._tcp.local", Settings.Current.Port, Tls: true),
+                        new Network.ServiceDef("_ipp._tcp.local", Settings.Current.AirPrintPort, Tls: false), // iPhone/iPad
+                    ]);
+                    _mdns.Start();
+                }
+                catch (Exception ex)
+                {
+                    AgentLog.Error($"Could not start network announcement (mDNS, UDP 5353): {ex.Message}");
+                    _mdns?.Dispose();
+                    _mdns = null;
+                    return;
+                }
+            }
+            _mdns.Update(BuildAdvertisedPrinters());
+        }
+    }
+
+    public string? NetworkHostName => _mdns?.HostName;
+
+    private List<Network.AdvertisedPrinter> BuildAdvertisedPrinters()
+    {
+        var pcName = Settings.Current.AgentName;
+        var list = new List<Network.AdvertisedPrinter>();
+        foreach (var p in Printers.ListShared())
+        {
+            PrinterCapabilities? caps = null;
+            try { caps = Printers.GetCapabilities(p.Id); } catch { /* still advertise */ }
+            var txt = new Dictionary<string, string>
+            {
+                ["txtvers"] = "1",
+                ["qtotal"] = "1",
+                ["rp"] = $"{Ipp.IppPrinterService.PathPrefix.TrimStart('/')}/{p.Id}",
+                ["ty"] = $"PrinterShare {p.Name}",
+                ["product"] = "(PrinterShare)",
+                ["note"] = pcName,
+                ["pdl"] = "application/pdf,image/urf",
+                ["URF"] = caps is null ? "V1.4,CP1,IS1,MT1-2,OB10,PQ4,RS300,W8" : Ipp.IppPrinterService.UrfSupported(caps),
+                ["Color"] = caps?.SupportsColor == true ? "T" : "F",
+                ["Duplex"] = caps?.SupportsDuplex == true ? "T" : "F",
+                ["UUID"] = Ipp.IppPrinterService.PrinterUuid(Settings.Current.AgentId, p.Id).ToString(),
+                ["TLS"] = "1.2",
+                ["kind"] = "document",
+                ["priority"] = "50",
+                ["air"] = "none",
+                ["Transparent"] = "T",
+                ["Binary"] = "T",
+                ["TBCP"] = "F",
+                ["adminurl"] = $"https://{Dns.GetHostName()}:{Settings.Current.Port}/",
+            };
+            list.Add(new Network.AdvertisedPrinter($"{p.Name} @ {pcName}", txt["rp"], txt));
+        }
+        return list;
     }
 
     private void SetState(AgentRunState s, string? detail)
@@ -119,6 +203,7 @@ public sealed class AgentHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lock (_mdnsGate) { _mdns?.Dispose(); _mdns = null; }
         if (_server is not null) await _server.DisposeAsync();
         Jobs.Dispose();
         SetState(AgentRunState.Stopped, null);

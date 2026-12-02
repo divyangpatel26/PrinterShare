@@ -52,6 +52,10 @@ public struct AgentInfo: Codable, Sendable, Equatable {
     public var agentVersion: String
     public var maxUploadBytes: Int64?
     public var maxPages: Int?
+    /// Plain IPP port the agent serves to iPhones/iPads (nil on older agents).
+    public var airprintPort: Int?
+    /// Whether the PC lets devices on the local network print without pairing (needed for iPhones).
+    public var networkPrinting: Bool?
 }
 
 public struct PairRequest: Codable, Sendable {

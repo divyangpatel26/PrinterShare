@@ -34,11 +34,18 @@ public sealed record AgentInfo(
     bool PairingOpen,
     string AgentVersion,
     long MaxUploadBytes,
-    int MaxPages);
+    int MaxPages,
+    int AirprintPort,
+    bool NetworkPrinting);
 
 public sealed record PairRequest(string Code, string ClientName);
 
 public sealed record PairResponse(string ClientId, string Token, string AgentId, string AgentName);
+
+public sealed record PrintQueueInfo(string PrinterId, string Name, string Path);
+
+/// <summary>Everything the Mac needs to add the shared printers to the macOS print system.</summary>
+public sealed record PrintQueueAccessResponse(string Key, string PathPrefix, IReadOnlyList<PrintQueueInfo> Printers);
 
 public sealed record ErrorResponse(string Error, string Message, string? Field = null);
 

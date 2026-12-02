@@ -26,7 +26,7 @@ public sealed class ApiServer : IAsyncDisposable
 
     public ApiServer(AgentContext ctx) => _ctx = ctx;
 
-    public async Task StartAsync(X509Certificate2 certificate, int port, IPAddress? bindAddress = null)
+    public async Task StartAsync(X509Certificate2 certificate, int port, IPAddress? bindAddress = null, int? plainIppPort = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -41,6 +41,8 @@ public sealed class ApiServer : IAsyncDisposable
                 lo.Protocols = HttpProtocols.Http1AndHttp2;
                 lo.UseHttps(certificate);
             });
+            if (plainIppPort is int pp)
+                k.Listen(bindAddress ?? IPAddress.Any, pp, lo => lo.Protocols = HttpProtocols.Http1); // AirPrint (iPhone) only
         });
 
         var app = builder.Build();
@@ -50,8 +52,21 @@ public sealed class ApiServer : IAsyncDisposable
         AgentLog.Info($"API listening on {(bindAddress ?? IPAddress.Any)}:{port}");
     }
 
+    private static readonly System.Text.RegularExpressions.Regex PlainAllowed =
+        new(@"^(/ipp/print/p_[0-9a-f]{16}|/iphone|/iphone/printershare\.mobileconfig)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private void Map(WebApplication app)
     {
+        // The plain-HTTP port serves only the no-pairing IPP printer path (no API, no keys over cleartext).
+        app.Use(async (http, next) =>
+        {
+            if (!http.Request.IsHttps && !PlainAllowed.IsMatch(http.Request.Path.Value ?? ""))
+            {
+                http.Response.StatusCode = 404;
+                return;
+            }
+            await next(http);
+        });
         app.Use(async (http, next) =>
         {
             try { await next(http); }
@@ -145,8 +160,57 @@ public sealed class ApiServer : IAsyncDisposable
             return Json(http, _ctx.Jobs.Cancel(client.ClientId, jobId));
         });
 
+        // Per-Mac key for the macOS print system (see Ipp/IppPrinterService). Issuing a new key invalidates the old one,
+        // so the Mac re-installs all its print queues for this PC with the returned key.
+        app.MapPost("/v1/print-queue-access", (HttpContext http) =>
+        {
+            var client = Auth(http);
+            var key = _ctx.Clients.IssuePrintQueueKey(client.ClientId);
+            var shared = _ctx.Printers.ListShared();
+            return Json(http, new PrintQueueAccessResponse(key, Ipp.IppPrinterService.PathPrefix,
+                shared.Select(p => new PrintQueueInfo(p.Id, p.Name, $"{Ipp.IppPrinterService.PathPrefix}/{p.Id}/{key}")).ToArray()));
+        });
+
+        // IPP (driverless printer) endpoint used by macOS printing.
+        app.MapPost(Ipp.IppPrinterService.PathPrefix + "/{printerId}/{key}", (HttpContext http, string printerId, string key) =>
+            _ctx.Ipp.HandleAsync(http, printerId, key));
+        // iPhone/iPad setup page + AirPrint profile (for phones on another network than the PC; no Mac needed).
+        app.MapGet(Ipp.IPhoneSetup.PagePath, (HttpContext http) => IPhone(http, profile: false));
+        app.MapGet(Ipp.IPhoneSetup.ProfilePath, (HttpContext http) => IPhone(http, profile: true));
+
+        // Same printer, found via Bonjour on the local network (no pairing key); see AgentSettings.NetworkDiscovery.
+        app.MapPost(Ipp.IppPrinterService.PathPrefix + "/{printerId}", (HttpContext http, string printerId) =>
+            _ctx.Ipp.HandleAsync(http, printerId, null));
+
         app.MapFallback((HttpContext http) =>
             Json(http, new ErrorResponse("not_found", "Unknown endpoint. This agent speaks API v1."), 404));
+    }
+
+    private async Task IPhone(HttpContext http, bool profile)
+    {
+        var s = _ctx.Settings.Current;
+        http.Response.Headers.CacheControl = "no-store";
+        if (!s.NetworkDiscovery || !Ipp.IppPrinterService.IsLocalNetwork(http.Connection.RemoteIpAddress))
+        {
+            http.Response.StatusCode = 403;
+            http.Response.ContentType = "text/plain; charset=utf-8";
+            await http.Response.WriteAsync("Printing from phones is turned off on the PC (PrinterShare Agent > Printers > Show ticked printers on this network).");
+            return;
+        }
+        var address = Ipp.IPhoneSetup.ReachableAddress(http.Connection.LocalIpAddress, Dns.GetHostName());
+        var printers = _ctx.Printers.ListShared();
+        if (profile)
+        {
+            http.Response.ContentType = "application/x-apple-aspen-config";
+            http.Response.Headers.ContentDisposition = "attachment; filename=\"printershare.mobileconfig\"";
+            await http.Response.WriteAsync(Ipp.IPhoneSetup.ProfileXml(s.AgentId, s.AgentName, address, s.AirPrintPort, printers));
+            AgentLog.Info($"iPhone profile downloaded by {http.Connection.RemoteIpAddress} ({printers.Count} printer(s), {address}:{s.AirPrintPort})");
+        }
+        else
+        {
+            http.Response.ContentType = "text/html; charset=utf-8";
+            await http.Response.WriteAsync(Ipp.IPhoneSetup.PageHtml(s.AgentName, address, printers));
+        }
     }
 
     private PairedClient Auth(HttpContext http)
@@ -217,6 +281,7 @@ public sealed class AgentContext
     public required PrinterRegistry Printers { get; init; }
     public required JobManager Jobs { get; init; }
     public required Func<string> CertificateFingerprint { get; init; }
+    public required Ipp.IppPrinterService Ipp { get; init; }
 
     public AgentInfo Info()
     {
@@ -224,6 +289,6 @@ public sealed class AgentContext
         return new AgentInfo(ApiJson.ApiVersion, s.AgentId, s.AgentName, Dns.GetHostName(), s.Port,
             CertificateFingerprint(), Pairing.Active is not null,
             typeof(AgentContext).Assembly.GetName().Version?.ToString(3) ?? "0",
-            s.MaxUploadBytes, s.MaxPages);
+            s.MaxUploadBytes, s.MaxPages, s.AirPrintPort, s.NetworkDiscovery);
     }
 }

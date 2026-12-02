@@ -10,7 +10,12 @@
 4. Nice to have: notifications when a job finishes or needs attention; Windows "keep awake while jobs pending" (`SetThreadExecutionState`); signed MSIX installer with auto‑update; per‑printer default options on the PC.
 
 ## Phase 3 — the regular Mac Print dialog (Preview, Safari, Word)
-Goal: the Windows printer appears in **System Settings > Printers & Scanners** and in every app's Print dialog.
+**Status: implemented** (agent IPP endpoint + "Add to Mac Printers" in the Mac app; see SETUP.md §8). Verified on this Mac with the real macOS print system against the mock printer. Still to do / verify:
+- Bonjour advertisement: **implemented** (built‑in mDNS responder in the agent, `_ipps._tcp` + `_universal._sub`, AirPrint TXT incl. `URF`; Apple Raster accepted and converted to PDF). Verified on macOS 27.2 against the dev host: `dns-sd` browse/resolve, CUPS `lpinfo` discovery, `-m everywhere` add + print. **Not yet verified on Windows** (sharing UDP 5353 with the Windows DNS Client service) or in the System Settings dialog itself.
+- Real Windows drivers: paper names/sizes, duplex and color reaching the driver from the Mac dialog; long jobs from Word; behaviour while the printer is offline.
+- Other macOS versions (14 Sonoma, 15 Sequoia): self‑signed certificate acceptance and `-m everywhere` support.
+
+The original design notes follow.
 
 ### Recommended: make the agent an IPP Everywhere (driverless) printer
 macOS (CUPS) prints natively to **IPP Everywhere / AirPrint** printers without drivers. The agent would add an **IPPS** endpoint (e.g. `ipps://pc:8631/ipp/print/<printer>`) per shared queue:

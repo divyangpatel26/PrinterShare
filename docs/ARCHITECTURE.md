@@ -14,6 +14,13 @@
                                                                    printer
 ```
 
+### Two ways in, one pipeline
+1. **Any app's Print dialog** (the normal way) → macOS CUPS queue created by the Mac app (`lpadmin … -m everywhere`) → `POST /ipp/print/{printer}/{key}` (IPP). The agent behaves as a driverless PDF printer; macOS sends the app's PDF unchanged.
+
+2. `PUT /v1/jobs/{id}` (REST, idempotent client job ids) — kept in the API and the Swift client library, but the Mac app no longer has its own print window; it is a setup/status bridge.
+
+Both end in the same `JobManager` (validation, persisted state, PDFium rendering, Windows driver).
+
 ## Technology choices (verified December 2026)
 
 | Piece | Choice | Why / notes |
@@ -25,6 +32,7 @@
 | Printing | `System.Drawing.Printing.PrintDocument` (GDI+) | Supported on Windows for desktop apps, **not** in services → the agent runs as the logged-in user. Enumerates the user's queues (`PrinterSettings.InstalledPrinters`), exposes `PaperSizes`, `CanDuplex`, `SupportsColor`, `MaximumCopies`. Pages are drawn as bitmaps so any GDI driver works and the printer never receives raw PDF. |
 | Queue status | `System.Printing` (`PrintQueue`, `PrintSystemJobInfo`) | Offline/paper/error flags and per-job printed/deleted flags; best-effort cancel. |
 | Mac app | Swift 6, SwiftUI `MenuBarExtra` + `Window`, macOS 14+ | Built with SwiftPM (Xcode 27.2 toolchain), universal arm64/x86_64. |
+| macOS printing | CUPS driverless IPP (`ipps://`, model `everywhere`) | Verified on macOS 27.2: CUPS accepts the agent's self-signed certificate, builds the printer's options from its attributes, and an admin user can add the queue without sudo. |
 | Mac crypto/storage | CryptoKit SHA-256, Keychain generic password, PDFKit | |
 
 ## Printing pipeline (per job)
@@ -61,13 +69,13 @@ scripts/make-fixtures.swift      regenerates the sample + encrypted fixture
 scripts/e2e-mock.sh              Swift client ↔ .NET agent end-to-end on one Mac
 windows/
   PrinterShare.slnx, global.json, Directory.Build.props, publish.ps1
-  src/PrinterShare.Agent.Core/     API, pairing, jobs, PDF engine, layout, mock printer (net10.0)
+  src/PrinterShare.Agent.Core/     API, IPP printer endpoint, pairing, jobs, PDF engine, layout, mock printer (net10.0)
   src/PrinterShare.Agent.Windows/  tray app + WindowsPrintBackend (net10.0-windows)
   src/PrinterShare.Agent.DevHost/  console host with mock printer (any OS)
   tests/PrinterShare.Agent.Tests/  xUnit v3 unit + HTTPS integration tests
 mac/
   Package.swift
-  Sources/PrinterShareCore/  API client + pinning, models, page ranges, validation, Keychain, storage
+  Sources/PrinterShareCore/  API client + pinning, models, page ranges, validation, Keychain, storage, macOS printer queues
   Sources/PrinterShare/      SwiftUI app (menu bar, main window, pairing sheet)
   Tests/PrinterShareCoreTests/  unit tests + end-to-end test (enabled by scripts/e2e-mock.sh)
   Resources/Info.plist, PrinterShare.entitlements

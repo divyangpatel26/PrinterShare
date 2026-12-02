@@ -7,9 +7,11 @@ public struct PairingCredentials: Codable, Sendable, Equatable {
     public var token: String
     /// The certificate fingerprint the user verified during pairing. Every connection is pinned to it.
     public var pinnedFingerprint: String
+    /// Key embedded in this PC's macOS printer URLs (nil until "Add to Mac Printers" is used).
+    public var printQueueKey: String?
 
-    public init(clientId: String, token: String, pinnedFingerprint: String) {
-        self.clientId = clientId; self.token = token; self.pinnedFingerprint = pinnedFingerprint
+    public init(clientId: String, token: String, pinnedFingerprint: String, printQueueKey: String? = nil) {
+        self.clientId = clientId; self.token = token; self.pinnedFingerprint = pinnedFingerprint; self.printQueueKey = printQueueKey
     }
 }
 

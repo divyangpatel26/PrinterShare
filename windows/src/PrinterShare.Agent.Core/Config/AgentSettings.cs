@@ -12,6 +12,16 @@ public sealed class AgentSettings
     /// <summary>Windows queue names the Mac may use. Nothing is shared until the user ticks a printer.</summary>
     public List<string> SharedPrinters { get; set; } = [];
 
+    /// <summary>
+    /// Announce shared printers with Bonjour so Macs list them under Add Printer, and let Macs on the local network
+    /// (private addresses only) print to them without pairing — like an ordinary network printer.
+    /// </summary>
+    public bool NetworkDiscovery { get; set; } = true;
+
+    /// <summary>Plain (non-TLS) IPP port for iPhones/iPads (AirPrint "_ipp._tcp"). Serves only the no-pairing
+    /// printer path, only to local addresses, only while NetworkDiscovery is on.</summary>
+    public int AirPrintPort { get; set; } = ApiJson.DefaultPort + 1;
+
     public int MaxUploadMegabytes { get; set; } = 100;
     public int MaxPages { get; set; } = 500;
     public int MaxQueuedJobs { get; set; } = 20;
@@ -54,6 +64,7 @@ public sealed class SettingsStore
     private static void Sanitize(AgentSettings s)
     {
         if (s.Port is < 1024 or > 65535) s.Port = ApiJson.DefaultPort;
+        if (s.AirPrintPort is < 1024 or > 65535 || s.AirPrintPort == s.Port) s.AirPrintPort = s.Port + 1;
         s.MaxUploadMegabytes = Math.Clamp(s.MaxUploadMegabytes, 1, 2048);
         s.MaxPages = Math.Clamp(s.MaxPages, 1, 10_000);
         s.MaxQueuedJobs = Math.Clamp(s.MaxQueuedJobs, 1, 500);

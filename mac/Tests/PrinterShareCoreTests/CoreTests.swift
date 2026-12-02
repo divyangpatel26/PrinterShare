@@ -123,7 +123,7 @@ import Testing
         #expect(errs.count == 3)
 
         let info = AgentInfo(apiVersion: 1, agentId: "a", agentName: "PC", hostname: "PC", port: 1, certSha256: "", pairingOpen: false,
-                             agentVersion: "0", maxUploadBytes: 10, maxPages: 2)
+                             agentVersion: "0", maxUploadBytes: 10, maxPages: 2, airprintPort: nil, networkPrinting: nil)
         let limitErrs = PrintValidation.errors(document: doc, printer: printer, caps: caps, options: PrintOptions(printerId: "p"), agentInfo: info)
         #expect(limitErrs.count == 2)
         #expect(PrintValidation.errors(document: nil, printer: nil, caps: nil, options: o, agentInfo: nil) == ["Choose a PDF to print."])
@@ -139,5 +139,47 @@ import Testing
         #expect(try store.load(account: "pc1")?.token == "new")
         try store.delete(account: "pc1")
         #expect(try store.load(account: "pc1") == nil)
+    }
+}
+
+@Suite struct SystemPrinterNamingTests {
+    @Test func queueNamesAreCupsSafe() {
+        let n = SystemPrinters.queueName(pcName: "DESKTOP-ABC", printerName: "HP LaserJet Pro M404 (PCL-6) — Büro")
+        #expect(n.hasPrefix("PrinterShare_DESKTOP_ABC_HP_LaserJet"))
+        #expect(n.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") })
+        #expect(SystemPrinters.queueName(pcName: String(repeating: "x", count: 300), printerName: "p").utf8.count <= 127)
+    }
+
+    @Test func deviceURIs() {
+        #expect(SystemPrinters.deviceURI(host: "192.168.1.5", port: 47631, path: "/ipp/print/p_1/k") == "ipps://192.168.1.5:47631/ipp/print/p_1/k")
+        #expect(SystemPrinters.deviceURI(host: "fe80::1", port: 1, path: "/x") == "ipps://[fe80::1]:1/x")
+    }
+
+    @Test func credentialsWithoutQueueKeyStillDecode() throws {
+        let old = #"{"clientId":"c","token":"t","pinnedFingerprint":"f"}"#
+        let creds = try JSONDecoder().decode(PairingCredentials.self, from: Data(old.utf8))
+        #expect(creds.printQueueKey == nil)
+    }
+}
+
+@Suite struct IPhoneRelayTests {
+    @Test func subnetDetection() {
+        #expect(IPhoneRelay.isOnLocalSubnet("127.0.0.1") == false) // loopback is excluded
+        #expect(IPhoneRelay.isOnLocalSubnet("203.0.113.9") == false) // TEST-NET-3, never local
+        #expect(IPhoneRelay.isOnLocalSubnet("not an ip") == false)
+    }
+
+    @Test func resolvesLiteralsAndNames() {
+        #expect(IPhoneRelay.resolveIPv4("192.168.1.5") == "192.168.1.5")
+        #expect(IPhoneRelay.resolveIPv4("localhost") == "127.0.0.1")
+    }
+
+    @Test func txtAndLabels() {
+        let t = IPhoneRelay.txt(printerId: "p_1", printerName: "HP", pcName: "PC", color: true, duplex: false)
+        #expect(t.contains("rp=ipp/print/p_1"))
+        #expect(t.contains { $0.hasPrefix("URF=") && $0.contains("SRGB24") && !$0.contains("DM1") })
+        #expect(t.contains("pdl=application/pdf,image/urf"))
+        #expect(IPhoneRelay.hostLabel(pcName: "DESKTOP-QBVDVSP") == "PrinterShare-DESKTOP-QBVDVSP-relay")
+        #expect(IPhoneRelay.hostLabel(pcName: "Büro PC") == "PrinterShare-B-ro-PC-relay")
     }
 }

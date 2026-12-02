@@ -57,7 +57,7 @@ struct PairingSheet: View {
                     }
                 }
             } else {
-                Text("Find the address on the PC: PrinterShare Agent > Status. The PC must be awake with the agent running.")
+                Text("Find the address on the PC: PrinterShare Agent > Status. The PC must be awake with the agent running. After pairing, the PC's printer is added to your Mac automatically.")
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -140,8 +140,9 @@ struct PairingSheet: View {
             let name = Host.current().localizedName ?? "Mac"
             let r = try await c.pair(code: code.filter(\.isNumber), clientName: name)
             let pc = PairedPC(id: r.agentId, name: r.agentName, host: host.trimmingCharacters(in: .whitespacesAndNewlines), port: port)
-            try model.addOrReplacePC(pc, credentials: PairingCredentials(clientId: r.clientId, token: r.token, pinnedFingerprint: fp))
-            if case .repair(let old) = mode, old.id != pc.id { model.removePC(old) }
+            if case .repair(let old) = mode, old.id != pc.id { await model.removePC(old) }
+            // Saves credentials and adds the PC's printers to macOS right away.
+            try await model.addOrReplacePC(pc, credentials: PairingCredentials(clientId: r.clientId, token: r.token, pinnedFingerprint: fp))
             dismiss()
         } catch {
             self.error = ErrorExplainer.message(for: error, host: host, port: port)
